@@ -1,13 +1,33 @@
-# Moenda
-
 <p align="center">
-  <img src="docs/assets/pacto-de-dados.jpg" alt="Pacto de Dados: por um uso responsável das informações" width="800">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-escuro.svg">
+    <img src="docs/assets/logo-claro.svg" alt="Moenda" width="360">
+  </picture>
 </p>
 
-**Um data contract entra; a pipeline, a qualidade e o catálogo saem prontos.**
+<h3 align="center">Um data contract entra; a pipeline, a qualidade e o catálogo saem prontos.</h3>
+
+<p align="center">
+  <a href="https://github.com/ChapeuG/moenda/actions/workflows/ci.yml"><img src="https://github.com/ChapeuG/moenda/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-Apache%202.0-0C2A1F" alt="Licença Apache 2.0"></a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-16A06A" alt="Python 3.10+">
+  <a href="https://bitol-io.github.io/open-data-contract-standard"><img src="https://img.shields.io/badge/contrato-ODCS-F5B83D" alt="ODCS"></a>
+  <img src="https://img.shields.io/badge/status-beta-4B6358" alt="Status: beta">
+</p>
+
+<p align="center">
+  <a href="#começo-rápido">Começo rápido</a> ·
+  <a href="docs/MANUAL.md">Manual</a> ·
+  <a href="docs/VISAO.md">Visão</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
+  <a href="CHANGELOG.md">Novidades</a> ·
+  <a href="CONTRIBUTING.md">Contribuir</a>
+</p>
+
+---
 
 Você descreve a tabela uma vez, num data contract no padrão aberto [ODCS](https://bitol-io.github.io/open-data-contract-standard).
-A plataforma valida o contrato contra as regras de modelagem da empresa, gera a ingestão e a transformação, e
+A Moenda valida o contrato contra as regras de modelagem da empresa, gera a ingestão e a transformação e
 (em construção) publica o mesmo contrato nas ferramentas de monitoria e de catálogo.
 
 ```
@@ -17,6 +37,23 @@ contracts/<dataset>/<tabela>.odcs.yaml
 ingestion.yml ──▶ orquestrador (JDBC → raw no S3 + Glue/Athena)
 transformação ──▶ projeto PySpark ou Scala (raw → staging Delta)
 ```
+
+## Por que a Moenda
+
+| Hoje | Com a Moenda |
+|---|---|
+| Cada pipeline nova é copiada de outra, com ajustes à mão | A pipeline sai do contrato, igual para todas as tabelas |
+| O padrão de nomes e tipos vive num PDF que ninguém confere | O contrato é validado contra as regras, antes de virar código |
+| Dado quebrado aparece no dashboard do consumidor | As regras de qualidade do contrato rodam a cada carga |
+| Nome, dono e SLA digitados em cinco ferramentas | Um contrato só, publicado onde a empresa já trabalha |
+
+## Destaques
+
+- **Data Contract Studio**: interface para sair de uma DDL ou de um arquivo e chegar a um contrato ODCS revisado.
+- **Nomenclatura padronizada**: nomes de coluna propostos e conferidos por heurística ou por LLM (opcional).
+- **Pipeline gerada**: `ingestion.yml` para o orquestrador e projeto de transformação em PySpark ou Scala.
+- **Qualidade e privacidade na carga**: regras `notNull`, `unique` e `rowCount` e criptografia de colunas sensíveis.
+- **Padrão aberto**: o contrato continua ODCS puro, compatível com o [`datacontract-cli`](https://github.com/datacontract/datacontract-cli).
 
 ## Começo rápido
 
@@ -54,40 +91,49 @@ A instalação básica gera tudo sem LLM. O resto é opcional:
 | `[ui]` | A interface *Data Contract Studio* |
 | `[all]` | Todos os anteriores |
 
-## O que serve para qualquer stack
+## Funciona com a sua stack?
 
 A Moenda tem duas partes, e só a segunda depende da arquitetura:
 
 | Parte | Serve para | Exige |
 |---|---|---|
-| **Contrato e validação** | Escrever o contrato ODCS a partir de uma DDL ou de outro schema, padronizar os nomes das colunas e conferir nomenclatura e tipagem | Nada além do Python. O contrato continua ODCS puro, compatível com o [`datacontract-cli`](https://github.com/datacontract/datacontract-cli). O comando `moenda validate`, para rodar no CI de quem usa, é o próximo marco do [roadmap](docs/ROADMAP.md). |
-| **Pipeline (runtime de referência)** | Gerar e rodar a ingestão e a transformação | A mesma arquitetura do projeto: origem JDBC (Postgres, Oracle, MySQL, SQL Server), raw em JSON no S3, staging em Delta, Spark (EMR) e Glue |
+| **Contrato e validação** | Escrever o contrato ODCS a partir de uma DDL ou de outro schema, padronizar os nomes das colunas e conferir nomenclatura e tipagem | Nada além do Python. O comando `moenda validate`, para rodar no CI de quem usa, é o próximo marco do [roadmap](docs/ROADMAP.md). |
+| **Pipeline (runtime de referência)** | Gerar e rodar a ingestão e a transformação | Origem JDBC (Postgres, Oracle, MySQL, SQL Server), raw em JSON no S3, staging em Delta, Spark (EMR) e Glue |
 
 Quem tem outra arquitetura aproveita a primeira parte e ignora a segunda.
+
+## Para onde vamos
+
+| Marco | Entrega | Situação |
+|---|---|---|
+| M0 | Pronto para abrir: licença, exemplo que roda de ponta a ponta, nome e dependências | ✅ Feito |
+| M1 | Regras da empresa (rulebook) e `moenda validate` no CI | Próximo |
+| M2 | Registro e versões dos contratos | Planejado |
+| M3 | Eventos de carga e SLA | Planejado |
+| M4 | Página de catálogo e saúde das tabelas | Planejado |
+| M5 | Publicadores AWS (CloudWatch, Glue) | Planejado |
+| M6 | Outras ferramentas e comunidade | Planejado |
+
+O detalhe de cada marco está no [roadmap](docs/ROADMAP.md); o porquê, na [visão](docs/VISAO.md).
 
 ## O que tem neste repositório
 
 | Pasta | O que é |
 |---|---|
-| [`packages/generator`](packages/generator/README.md) | **Gerador** (`moenda`): CLI e interface *Data Contract Studio*. Contrato → `ingestion.yml` + projeto de transformação, com nomenclatura padronizada (heurística ou LLM). |
-| [`packages/orchestrator`](packages/orchestrator/README.md) | **Orquestrador** (PySpark): lê o `ingestion.yml`, conecta na origem (Postgres, Oracle, MySQL, SQL Server), roda as regras de qualidade, criptografa colunas sensíveis e grava na raw. |
+| [`packages/generator`](packages/generator/README.md) | **Gerador** (`moenda`): CLI e interface *Data Contract Studio*. Contrato → `ingestion.yml` + projeto de transformação. |
+| [`packages/orchestrator`](packages/orchestrator/README.md) | **Orquestrador** (PySpark): lê o `ingestion.yml`, conecta na origem, roda as regras de qualidade, criptografa colunas sensíveis e grava na raw. |
 | [`contracts/`](contracts/template.odcs.yaml) | Template do data contract, com cada campo explicado. |
 | [`examples/`](examples/README.md) | Exemplo completo: DDL, contratos, arquivos gerados e a demonstração com Docker. |
-| [`docs/`](docs/MANUAL.md) | [Manual](docs/MANUAL.md) (passo a passo), [visão do projeto](docs/VISAO.md) (para onde vamos) e [roadmap](docs/ROADMAP.md) (o que falta, em ordem). |
+| [`docs/`](docs/MANUAL.md) | [Manual](docs/MANUAL.md), [visão](docs/VISAO.md) e [roadmap](docs/ROADMAP.md). |
 
 Os dois pacotes são instalados separadamente: o orquestrador roda no cluster Spark (EMR) e não precisa das
 dependências do gerador.
 
-## Testes
+## Comunidade
 
-```bash
-cd packages/generator && python -m pytest tests
-cd packages/orchestrator && python -m pytest
-```
-
-## Contribuir
-
-Veja o [guia de contribuição](CONTRIBUTING.md).
+- **Achou um defeito ou tem uma ideia?** Abra uma [issue](https://github.com/ChapeuG/moenda/issues/new/choose).
+- **Quer contribuir?** Comece pelo [guia de contribuição](CONTRIBUTING.md) e pelo [código de conduta](CODE_OF_CONDUCT.md).
+- **Encontrou uma falha de segurança?** Não abra issue pública: siga a [política de segurança](SECURITY.md).
 
 ## Licença
 
