@@ -424,8 +424,10 @@ def ui(port: int):
     console.print(f"[cyan]Abrindo a interface em http://localhost:{port} (Ctrl+C para sair)[/cyan]")
     sys.exit(subprocess.call([sys.executable, "-m", "streamlit", "run", str(app), "--server.port", str(port),
                               "--browser.gatherUsageStats", "false",
-                              # tema do Studio (escuro)
-                              "--theme.base", "dark", "--theme.primaryColor", "#239984", "--theme.baseRadius", "medium",
+                              # tema do Studio: paleta Esmeralda da marca
+                              "--theme.base", "dark", "--theme.primaryColor", "#239984",
+                              "--theme.backgroundColor", "#0B1F24", "--theme.secondaryBackgroundColor", "#13303A",
+                              "--theme.textColor", "#E1FFF7", "--theme.baseRadius", "medium",
                               "--theme.showSidebarBorder", "true"]))
 
 
