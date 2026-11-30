@@ -43,4 +43,4 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-moenda = ["templates/**/*.j2", "templates/**/*.py", "templates/**/*.scala", "skills/**/*.md"]
+moenda = ["templates/**/*.j2", "templates/**/*.py", "templates/**/*.scala", "skills/**/*.md", "ui/assets/*"]

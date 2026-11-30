@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import uuid
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -19,7 +20,11 @@ from moenda.llm import check_model, resolve_model_name
 from moenda.skills import list_skills
 from moenda.ui import service
 
-st.set_page_config(page_title="Data Contract Studio", page_icon=":material/contract:", layout="wide")
+ASSETS = Path(__file__).parent / "assets"
+
+st.set_page_config(page_title="Data Contract Studio · Moenda", page_icon=str(ASSETS / "moenda-icone.png"),
+                   layout="wide")
+st.logo(str(ASSETS / "moenda-logo.svg"), icon_image=str(ASSETS / "moenda-simbolo.svg"), size="large")
 
 STEPS = [
     ("Contrato", "Tabela, origem e destino", ":material/table_edit:"),
