@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-escuro.svg">
-    <img src="docs/assets/logo-claro.svg" alt="Moenda" width="360">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/moenda-logo-horizontal-dark.svg">
+    <img src="docs/assets/brand/moenda-logo-horizontal-light.svg" alt="Moenda" width="340">
   </picture>
 </p>
 
@@ -9,9 +9,9 @@
 
 <p align="center">
   <a href="https://github.com/ChapeuG/moenda/actions/workflows/ci.yml"><img src="https://github.com/ChapeuG/moenda/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-Apache%202.0-0C2A1F" alt="Licença Apache 2.0"></a>
-  <img src="https://img.shields.io/badge/python-3.10%2B-16A06A" alt="Python 3.10+">
-  <a href="https://bitol-io.github.io/open-data-contract-standard"><img src="https://img.shields.io/badge/contrato-ODCS-F5B83D" alt="ODCS"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-Apache%202.0-0B1F24" alt="Licença Apache 2.0"></a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-239984" alt="Python 3.10+">
+  <a href="https://bitol-io.github.io/open-data-contract-standard"><img src="https://img.shields.io/badge/contrato-ODCS-4ED8B5" alt="ODCS"></a>
   <img src="https://img.shields.io/badge/status-beta-4B6358" alt="Status: beta">
 </p>
 
