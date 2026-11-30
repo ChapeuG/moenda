@@ -425,7 +425,7 @@ def ui(port: int):
     sys.exit(subprocess.call([sys.executable, "-m", "streamlit", "run", str(app), "--server.port", str(port),
                               "--browser.gatherUsageStats", "false",
                               # tema do Studio (escuro)
-                              "--theme.base", "dark", "--theme.primaryColor", "#6366f1", "--theme.baseRadius", "medium",
+                              "--theme.base", "dark", "--theme.primaryColor", "#239984", "--theme.baseRadius", "medium",
                               "--theme.showSidebarBorder", "true"]))
 
 
