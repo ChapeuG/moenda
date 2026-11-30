@@ -114,12 +114,39 @@ spark-submit \
 | `--tables` | todas | Filtra por `tabela` ou `dataset.tabela` |
 | `--validate-only` | — | Só valida os yml, sem abrir o Spark |
 | `--skip-catalog` | — | Grava na raw sem criar a tabela no Glue/Athena (execução local, com `--raw-bucket file:///...`) |
+| `--drift-dir` | `$DL_DRIFT_DIR` ou `<raw-bucket>/_moenda/drift` | Onde gravar o `drift.json` quando a origem diverge do contrato |
 
 Para rodar sem AWS (demonstração, testes), combine `--raw-bucket file:///<pasta>`, `--skip-catalog` e secrets
 `env:` ou `file:`. O [exemplo da loja](../../examples/README.md) faz isso com Docker.
 
 Todos os yml são validados **antes** de qualquer carga. Uma tabela com erro não interrompe as outras, e o job sai
 com código 1 se alguma falhar.
+
+### Drift de schema: a origem mudou
+
+Antes de ler os dados de cada tabela, o orquestrador consulta as colunas da origem (uma query sem linhas,
+`SELECT * ... WHERE 1 = 0`) e compara com as colunas do contrato:
+
+| Diferença | Severidade padrão | O que acontece |
+|---|---|---|
+| Coluna do contrato que sumiu da origem | `error` | A tabela não é carregada |
+| Tipo de outra família (texto onde o contrato diz número, por exemplo) | `error` | A tabela não é carregada |
+| Coluna nova na origem | `warning` | A carga segue só com as colunas do contrato e registra o aviso |
+
+Em qualquer diferença, o orquestrador grava `<drift-dir>/<dataset>/<tabela>/<data e hora>.drift.json` com as
+colunas novas, removidas e com tipo diferente, o contrato e a versão. O erro cita o contrato e o relatório.
+Para mudar a severidade de uma tabela, acrescente ao `ingestion.yml` (valores `error`, `warning` ou `ignore`):
+
+```yaml
+schemaDrift:
+  added: warning
+  removed: error
+  typeChanged: error
+```
+
+Só a família do tipo é comparada (inteiro, número, texto, data, booleano): o JDBC do Spark não informa o tamanho do
+`VARCHAR`, então um `VARCHAR(14)` que virou `VARCHAR(20)` não é detectado. `DATE` e `TIMESTAMP` são compatíveis (o
+`DATE` do Oracle chega como timestamp), e um número sem casas decimais vale como inteiro.
 
 ### Regras de data
 

@@ -152,6 +152,11 @@ Quem roda é o orquestrador (projeto separado). Veja o README dele. Em resumo:
 spark-submit ... jobs/main.py --config s3://<bucket>/ingestion-config/sakila/actor.ingestion.yml --env prd
 ```
 
+Antes de ler os dados, o orquestrador confere se a tabela de origem ainda tem as colunas e os tipos do contrato.
+Coluna removida ou com tipo diferente impede a carga daquela tabela; coluna nova só gera aviso. Nos dois casos, a
+diferença fica gravada num `drift.json` (detalhes no README do orquestrador, seção "Drift de schema"). Para corrigir,
+atualize o contrato, confira o impacto com `moenda plan` e gere de novo.
+
 ### Passo 6 — Subir a transformação
 
 ```powershell

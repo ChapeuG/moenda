@@ -1,4 +1,4 @@
-"""Pipeline de ingestão de uma tabela: JDBC → qualidade → criptografia → JSON gzip na raw → catálogo.
+"""Pipeline de ingestão de uma tabela: drift de schema → JDBC → qualidade → criptografia → JSON gzip na raw → catálogo.
 
 Sem dependência de lib utils externa.
 """
@@ -13,10 +13,11 @@ from dataclasses import dataclass, field
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from ingestion import catalog, dates
+from ingestion import catalog, dates, storage
 from ingestion.config import IngestionConfig
 from ingestion.connectors import get_connector
 from ingestion.crypto import encrypt_columns
+from ingestion.drift import Drift, SchemaDriftError, comparar
 from ingestion.quality import run_checks
 from ingestion.secrets import get_secret, get_secret_field
 
@@ -30,6 +31,7 @@ class RunParams:
     end_date: str = ""
     ingestion_type: str = dates.NORMAL
     catalog: bool = True  # False: grava na raw sem registrar a tabela no Glue/Athena (execução local)
+    drift_dir: str = ""   # onde gravar o drift.json (s3:// ou pasta); vazio = só no log
 
     @property
     def ongoing(self) -> bool:
@@ -40,6 +42,7 @@ class RunParams:
 class TableResult:
     key: str
     partitions: list[str] = field(default_factory=list)
+    drift: Drift | None = None  # só quando a origem diverge do contrato
     seconds: float = 0.0
     error: str = ""
 
@@ -75,6 +78,32 @@ def read_source(spark: SparkSession, config: IngestionConfig, jdbc: dict, day: s
 
     df = reader.load()
     return df.select(*[F.col(f"`{c}`").alias(c.lower()) for c in df.columns])
+
+
+def source_schema(spark: SparkSession, config: IngestionConfig, jdbc: dict) -> list[tuple[str, str]]:
+    """Colunas e tipos da tabela de origem, sem ler linhas: [(nome, tipo Spark)]."""
+    query = get_connector(config.source_type).build_schema_query(config)
+    df = spark.read.format("jdbc").options(**jdbc).option("dbtable", query).load()
+    return [(f.name, f.dataType.simpleString()) for f in df.schema.fields]
+
+
+def check_drift(spark: SparkSession, config: IngestionConfig, jdbc: dict, params: RunParams) -> Drift | None:
+    """Compara a origem com o contrato; grava o drift.json e bloqueia a carga quando a severidade é error."""
+    drift = comparar(config, source_schema(spark, config, jdbc), config.drift)
+    if drift.vazio:
+        return None
+    destino = ""
+    if params.drift_dir:
+        stamp = drift.detected_at.replace(":", "").replace("-", "")
+        destino = storage.join(params.drift_dir, config.dataset, config.table, f"{stamp}.drift.json")
+        storage.write_text(destino, drift.to_json())
+    onde = f" Relatório: {destino}." if destino else ""
+    mensagem = (f"a origem {config.source_table} diverge do contrato {config.contract_id} "
+                f"v{config.contract_version}: {drift.resumo()}.{onde}")
+    if drift.blocking:
+        raise SchemaDriftError(mensagem + " Atualize o contrato (moenda plan mostra o impacto) e gere de novo.")
+    log.warning("[%s] drift de schema (não bloqueia): %s", config.key, mensagem)
+    return drift
 
 
 def process_day(spark: SparkSession, config: IngestionConfig, jdbc: dict, secret_key: str | None,
@@ -117,6 +146,8 @@ def run_table(spark: SparkSession, config: IngestionConfig, params: RunParams) -
         jdbc = connector.jdbc_options(config.server, get_secret(config.server.secret_id))
         secret_key = (get_secret_field(config.encryption.secret_arn, config.encryption.secret_field)
                       if config.encryption else None)
+
+        result.drift = check_drift(spark, config, jdbc, params)
 
         days = days_to_process(config, params)
         log.info("[%s] %s (%s) — dias: %s", config.key, config.load_mode, connector.name, ", ".join(days))

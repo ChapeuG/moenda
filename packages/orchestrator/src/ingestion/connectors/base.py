@@ -61,6 +61,10 @@ class Connector:
             sql += f"\n        WHERE {conditions}"
         return f"({sql}\n    ) tab"
 
+    def build_schema_query(self, config: IngestionConfig) -> str:
+        """Subquery sem linhas: devolve todas as colunas da origem, para comparar com o contrato."""
+        return f"(SELECT * FROM {config.source_table} t WHERE 1 = 0) tab"
+
     # ── Conexão ──────────────────────────────────────────────────────────
     def jdbc_options(self, server: Server, secret: dict) -> dict[str, str]:
         """URL e credenciais. Prioridade: url da secret > host/port/dbname da secret > servidor do contrato."""

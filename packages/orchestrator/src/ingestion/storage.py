@@ -1,4 +1,4 @@
-"""Leitura dos ingestion.yml: s3://bucket/arquivo.yml, s3://bucket/prefixo/ ou caminho local (testes)."""
+"""Leitura dos ingestion.yml e gravação de relatórios: s3://bucket/arquivo, s3://bucket/prefixo/ ou caminho local."""
 
 from __future__ import annotations
 
@@ -44,3 +44,25 @@ def read_text(uri: str) -> str:
         bucket, key = _split(uri)
         return _s3().get_object(Bucket=bucket, Key=key)["Body"].read().decode("utf-8")
     return Path(uri).read_text(encoding="utf-8")
+
+
+def join(base: str, *parts: str) -> str:
+    """Junta um prefixo (s3:// ou pasta local) com as partes do caminho."""
+    return "/".join([base.rstrip("/"), *(p.strip("/") for p in parts)])
+
+
+def write_text(uri: str, text: str) -> None:
+    if uri.startswith("s3a://"):
+        uri = "s3://" + uri[len("s3a://"):]
+    if uri.startswith("s3://"):
+        bucket, key = _split(uri)
+        _s3().put_object(Bucket=bucket, Key=key, Body=text.encode("utf-8"), ContentType="application/json")
+        return
+    if uri.startswith("file://"):
+        from urllib.parse import urlparse
+        from urllib.request import url2pathname
+        path = Path(url2pathname(urlparse(uri).path))
+    else:
+        path = Path(uri)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")

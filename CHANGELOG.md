@@ -12,6 +12,9 @@ Todas as mudanças que importam para quem usa a Moenda ficam aqui. O formato seg
   qualidade, segurança, carga e origem, os artefatos afetados e a versão exigida (MAJOR, MINOR ou PATCH). Sai com
   código 1 quando a versão do arquivo não cumpre o exigido; `--json` para o CI.
 - Data Contract Studio com a marca da Moenda: ícone, logo e a paleta Esmeralda.
+- Drift de schema no orquestrador: antes de cada carga, compara as colunas e os tipos da origem com o contrato.
+  Coluna removida ou com tipo diferente bloqueia a tabela; coluna nova só avisa (severidades ajustáveis em
+  `schemaDrift`). A diferença é gravada num `drift.json` (`--drift-dir`).
 
 Próximo marco: regras da empresa (rulebook) e `moenda validate` para o CI. Veja o [roadmap](docs/ROADMAP.md).
 

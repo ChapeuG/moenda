@@ -23,6 +23,9 @@ from ingestion.crypto import encrypt_columns  # noqa: E402
 from ingestion.quality import QualityError, run_checks  # noqa: E402
 
 KEY = base64.b64encode(b"0123456789abcdef").decode()  # AES-128 de teste
+# Schema da origem igual ao contrato CLIENTE (o que a query sem linhas devolve)
+CLIENTE_SCHEMA = [("CD_CLIENTE", "decimal(18,0)"), ("NU_CPF", "string"), ("NM_CLIENTE", "string"),
+                  ("DH_INCL_RGST", "timestamp"), ("DH_ATLZ_RGST", "timestamp")]
 
 
 @pytest.fixture(scope="module")
@@ -98,6 +101,7 @@ def test_run_table_end_to_end(spark, tmp_path, monkeypatch):
         return source.select(*[F.col(c).alias(c.lower()) for c in source.columns])
 
     monkeypatch.setattr(pipeline, "read_source", fake_read)
+    monkeypatch.setattr(pipeline, "source_schema", lambda *a: CLIENTE_SCHEMA)
     monkeypatch.setattr(pipeline, "get_secret", lambda _id: {"username": "u", "password": "p"})
     monkeypatch.setattr(pipeline, "get_secret_field", lambda _arn, _field: KEY)
     monkeypatch.setattr(pipeline.catalog, "ensure_table", lambda s, c, schema, parts: tables.append((schema, parts)))
@@ -130,6 +134,7 @@ def test_run_table_skip_catalog(spark, tmp_path, monkeypatch):
     source = spark.sql("SELECT 1 AS cd_cliente, '12345678901' AS nu_cpf, 'Ana' AS nm_cliente, "
                        "TIMESTAMP'2026-10-05 10:00:00' AS dh_incl_rgst, TIMESTAMP'2026-10-05 11:00:00' AS dh_atlz_rgst")
     monkeypatch.setattr(pipeline, "read_source", lambda *a: source)
+    monkeypatch.setattr(pipeline, "source_schema", lambda *a: CLIENTE_SCHEMA)
     monkeypatch.setattr(pipeline, "get_secret", lambda _id: {"username": "u", "password": "p"})
     monkeypatch.setattr(pipeline, "get_secret_field", lambda _arn, _field: KEY)
     monkeypatch.setattr(pipeline.catalog, "ensure_table", lambda *a: pytest.fail("não deveria registrar no catálogo"))
@@ -137,4 +142,57 @@ def test_run_table_skip_catalog(spark, tmp_path, monkeypatch):
     params = pipeline.RunParams(env="prd", start_date="2026-10-05", catalog=False)
     result = pipeline.run_table(spark, cfg, params)
     assert result.ok, result.error
+    assert list((tmp_path / "raw" / "varejo" / "cliente").glob("dt_ingestao=*/*.json.gz"))
+
+
+def test_run_table_drift_blocks_before_reading(spark, tmp_path, monkeypatch):
+    """Coluna do contrato removida na origem: a carga não lê nada, falha citando o contrato e grava o drift.json."""
+    import json
+
+    import yaml
+
+    from ingestion import pipeline
+
+    cfg = parse_config(yaml.safe_dump(yaml.safe_load(CLIENTE)), "prd", raw_bucket=(tmp_path / "raw").as_uri())
+    origem = [c for c in CLIENTE_SCHEMA if c[0] != "NU_CPF"] + [("DS_TELEFONE", "string")]
+    monkeypatch.setattr(pipeline, "source_schema", lambda *a: origem)
+    monkeypatch.setattr(pipeline, "read_source", lambda *a: pytest.fail("não deveria ler a origem"))
+    monkeypatch.setattr(pipeline, "get_secret", lambda _id: {"username": "u", "password": "p"})
+    monkeypatch.setattr(pipeline, "get_secret_field", lambda _arn, _field: KEY)
+
+    drift_dir = tmp_path / "drift"
+    params = pipeline.RunParams(env="prd", start_date="2026-10-05", catalog=False, drift_dir=str(drift_dir))
+    result = pipeline.run_table(spark, cfg, params)
+
+    assert not result.ok and "SchemaDriftError" in result.error
+    assert "NU_CPF" in result.error and cfg.contract_id in result.error and "moenda plan" in result.error
+    relatorios = list((drift_dir / "varejo" / "cliente").glob("*.drift.json"))
+    assert len(relatorios) == 1
+    doc = json.loads(relatorios[0].read_text(encoding="utf-8"))
+    assert doc["removed"][0]["name"] == "NU_CPF" and doc["added"][0]["name"] == "ds_telefone"
+    assert doc["blocking"] == ["removed"]
+
+
+@pytest.mark.skipif(sys.platform == "win32" and not os.environ.get("HADOOP_HOME"),
+                    reason="escrita local do Spark no Windows exige winutils (HADOOP_HOME); roda no CI Linux")
+def test_run_table_drift_warning_keeps_loading(spark, tmp_path, monkeypatch):
+    """Coluna nova na origem: avisa, grava o drift.json e carga segue só com as colunas do contrato."""
+    import yaml
+
+    from ingestion import pipeline
+
+    cfg = parse_config(yaml.safe_dump(yaml.safe_load(CLIENTE)), "prd", raw_bucket=(tmp_path / "raw").as_uri())
+    source = spark.sql("SELECT 1 AS cd_cliente, '12345678901' AS nu_cpf, 'Ana' AS nm_cliente, "
+                       "TIMESTAMP'2026-10-05 10:00:00' AS dh_incl_rgst, TIMESTAMP'2026-10-05 11:00:00' AS dh_atlz_rgst")
+    monkeypatch.setattr(pipeline, "source_schema", lambda *a: CLIENTE_SCHEMA + [("DS_TELEFONE", "string")])
+    monkeypatch.setattr(pipeline, "read_source", lambda *a: source)
+    monkeypatch.setattr(pipeline, "get_secret", lambda _id: {"username": "u", "password": "p"})
+    monkeypatch.setattr(pipeline, "get_secret_field", lambda _arn, _field: KEY)
+
+    params = pipeline.RunParams(env="prd", start_date="2026-10-05", catalog=False, drift_dir=str(tmp_path / "drift"))
+    result = pipeline.run_table(spark, cfg, params)
+
+    assert result.ok, result.error
+    assert result.drift is not None and result.drift.added[0]["name"] == "ds_telefone"
+    assert list((tmp_path / "drift" / "varejo" / "cliente").glob("*.drift.json"))
     assert list((tmp_path / "raw" / "varejo" / "cliente").glob("dt_ingestao=*/*.json.gz"))

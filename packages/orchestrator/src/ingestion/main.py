@@ -36,7 +36,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--validate-only", action="store_true", help="Só valida os yml (não abre Spark nem conexões)")
     p.add_argument("--skip-catalog", action="store_true",
                    help="Não cria nem atualiza a tabela no Glue/Athena (execução local, sem AWS)")
+    p.add_argument("--drift-dir", default=os.environ.get("DL_DRIFT_DIR", ""),
+                   help="Onde gravar o drift.json quando a origem diverge do contrato (s3:// ou pasta). "
+                        "Default: $DL_DRIFT_DIR ou <raw-bucket>/_moenda/drift")
     return p
+
+
+def drift_dir(args: argparse.Namespace) -> str:
+    """Pasta dos relatórios de drift: a informada ou uma pasta à parte no bucket da raw (fora das tabelas)."""
+    if args.drift_dir:
+        return args.drift_dir.replace("{env}", args.env)
+    if args.raw_bucket:
+        return f"{args.raw_bucket.replace('{env}', args.env).rstrip('/')}/_moenda/drift"
+    return ""
 
 
 def load_configs(uri: str, env: str, tables: str = "", raw_bucket: str = "") -> list[IngestionConfig]:
@@ -83,12 +95,15 @@ def main(argv: list[str] | None = None) -> int:
              .enableHiveSupport()
              .getOrCreate())
     params = RunParams(env=args.env, start_date=args.start_date, end_date=args.end_date,
-                       ingestion_type=args.ingestion_type, catalog=not args.skip_catalog)
+                       ingestion_type=args.ingestion_type, catalog=not args.skip_catalog,
+                       drift_dir=drift_dir(args))
 
     results = [run_table(spark, cfg, params) for cfg in configs]
     for r in results:
         status = "OK " if r.ok else "ERRO"
-        log.info("%s %-40s %6.1fs partições=%s %s", status, r.key, r.seconds, ",".join(r.partitions), r.error)
+        aviso = f" drift: {r.drift.resumo()}" if r.drift else ""
+        log.info("%s %-40s %6.1fs partições=%s %s%s", status, r.key, r.seconds, ",".join(r.partitions), r.error,
+                 aviso)
     failed = [r for r in results if not r.ok]
     if failed:
         log.error("%d de %d tabela(s) falharam", len(failed), len(results))

@@ -29,7 +29,7 @@ JSON no S3, staging em Delta, EMR e Glue). Quem tem outra arquitetura usa a vali
 | Validação | Parcial | Nomenclatura, tipagem e glossário estão fixos em `standards/` (`nomenclatura.py`, `tipagem.py`, `glossary.py`). Não existe um comando que só valide o contrato. |
 | Conferir o dado contra o contrato | Não existe | `pipeline.py` não compara o schema lido com o do contrato, e `catalog.py` recria a tabela quando o schema muda. |
 | Registro dos contratos e artefatos | Parcial | `publish.py` envia só o `ingestion.yml` para o S3. O contrato, a transformação e as regras de qualidade não são guardados, e não há versão. |
-| Plan e drift | Parcial | `moenda plan` compara duas versões do contrato (arquivo, pasta ou Git) e cobra a versão exigida. O orquestrador ainda não compara o schema lido com o do contrato, e o plan ainda não lê o registro. |
+| Plan e drift | Parcial | `moenda plan` compara duas versões do contrato (arquivo, pasta ou Git) e cobra a versão exigida. O orquestrador compara o schema da origem com o contrato antes de cada carga e grava o `drift.json`. Falta o plan ler o registro e transformar o `drift.json` em proposta de contrato (M3). |
 | Métricas de cada carga | Parcial | O orquestrador escreve o resultado no log. `TableResult` não guarda a contagem de linhas, e o resultado das regras de qualidade se perde ao fim da carga. |
 | Qualidade e SLA | Parcial | Três regras executadas (`notNull`, `unique`, `rowCount`), só antes da raw. O `slaProperties` está no contrato, mas nenhum código o lê. |
 | Publicar em monitoria, catálogo e BI | Plano | Nenhum código. |
@@ -94,8 +94,8 @@ Antes de começar: decidir o que o contrato governa (ver [decisões](#decisões-
 - [ ] Gravar no resultado a versão do rulebook usada.
 - [ ] Trocar a etapa Validação do Studio para usar o rulebook.
 - [ ] Sugerir regras de qualidade a partir da amostra (nulos, unicidade, faixas), usando o perfilador que já existe; a pessoa aceita ou descarta.
-- [ ] Conferir o schema real contra o contrato a cada carga: levar colunas e tipos esperados no `ingestion.yml`, comparar com o que foi lido e falhar (ou avisar, conforme a severidade) quando uma coluna some, aparece ou muda de tipo.
-- [ ] Gravar a diferença encontrada num arquivo (`drift.json`: contrato, versão, colunas novas, removidas e com tipo alterado), no formato que o `moenda plan` lê no M3. É o primeiro **estado observado** (seção 12 da visão).
+- [x] Conferir o schema real contra o contrato a cada carga: levar colunas e tipos esperados no `ingestion.yml`, comparar com o que foi lido e falhar (ou avisar, conforme a severidade) quando uma coluna some, aparece ou muda de tipo.
+- [x] Gravar a diferença encontrada num arquivo (`drift.json`: contrato, versão, colunas novas, removidas e com tipo alterado), no formato que o `moenda plan` lê no M3. É o primeiro **estado observado** (seção 12 da visão).
 
 Pronto quando: trocar o rulebook muda o resultado da validação sem tocar em nenhum arquivo `.py`, e uma coluna removida na origem faz a carga falhar com uma mensagem que cita o contrato.
 

@@ -11,6 +11,10 @@ from dataclasses import dataclass, field
 
 import yaml
 
+from ingestion.drift import PADRAO as DRIFT_PADRAO
+from ingestion.drift import SEVERIDADES as DRIFT_SEVERIDADES
+from ingestion.drift import DriftPolicy
+
 API_VERSION = "ingestion/v1"
 PLACEHOLDER = "PREENCHER"
 LOAD_MODES = ("incremental", "full")
@@ -85,6 +89,7 @@ class IngestionConfig:
     quality: tuple[QualityRule, ...] = ()
     env: str = ""
     description: str = ""
+    drift: DriftPolicy = DriftPolicy()  # severidade de cada diferença entre a origem e o contrato
 
     @property
     def key(self) -> str:
@@ -213,6 +218,20 @@ def parse_config(text: str, env: str, origin: str = "ingestion.yml", raw_bucket:
     if partition_column in column_names:
         raise ConfigError(f"{origin}: target.partitionColumn '{partition_column}' conflita com uma coluna da origem")
 
+    # Drift de schema: opcional; sem o bloco vale o padrão (removida e tipo = error, nova = warning)
+    drift_raw = raw.get("schemaDrift") or {}
+    if not isinstance(drift_raw, dict):
+        raise ConfigError(f"{origin}: schemaDrift precisa ser um objeto (added, removed, typeChanged)")
+    unknown = set(drift_raw) - set(DRIFT_PADRAO)
+    if unknown:
+        raise ConfigError(f"{origin}: schemaDrift com chave desconhecida: {', '.join(sorted(unknown))}")
+    severities = {k: str(drift_raw.get(k, v)).lower() for k, v in DRIFT_PADRAO.items()}
+    for k, v in severities.items():
+        if v not in DRIFT_SEVERIDADES:
+            raise ConfigError(f"{origin}: schemaDrift.{k} '{v}' inválido ({' | '.join(DRIFT_SEVERIDADES)})")
+    drift = DriftPolicy(added=severities["added"], removed=severities["removed"],
+                        type_changed=severities["typeChanged"])
+
     parallel = load.get("parallel") or {}
     dataset = str(_require(raw, "dataset", origin))
     table = str(_require(raw, "table", origin))
@@ -245,4 +264,5 @@ def parse_config(text: str, env: str, origin: str = "ingestion.yml", raw_bucket:
         quality=tuple(quality),
         env=env,
         description=str(raw.get("description", "")),
+        drift=drift,
     )
