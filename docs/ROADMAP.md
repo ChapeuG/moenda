@@ -29,7 +29,7 @@ JSON no S3, staging em Delta, EMR e Glue). Quem tem outra arquitetura usa a vali
 | Validação | Parcial | Nomenclatura, tipagem e glossário estão fixos em `standards/` (`nomenclatura.py`, `tipagem.py`, `glossary.py`). Não existe um comando que só valide o contrato. |
 | Conferir o dado contra o contrato | Não existe | `pipeline.py` não compara o schema lido com o do contrato, e `catalog.py` recria a tabela quando o schema muda. |
 | Registro dos contratos e artefatos | Parcial | `publish.py` envia só o `ingestion.yml` para o S3. O contrato, a transformação e as regras de qualidade não são guardados, e não há versão. |
-| Plan e drift | Não existe | Nenhum comando mostra o impacto de uma mudança antes de aplicá-la, e o orquestrador não compara o schema lido com o do contrato. |
+| Plan e drift | Parcial | `moenda plan` compara duas versões do contrato (arquivo, pasta ou Git) e cobra a versão exigida. O orquestrador ainda não compara o schema lido com o do contrato, e o plan ainda não lê o registro. |
 | Métricas de cada carga | Parcial | O orquestrador escreve o resultado no log. `TableResult` não guarda a contagem de linhas, e o resultado das regras de qualidade se perde ao fim da carga. |
 | Qualidade e SLA | Parcial | Três regras executadas (`notNull`, `unique`, `rowCount`), só antes da raw. O `slaProperties` está no contrato, mas nenhum código o lê. |
 | Publicar em monitoria, catálogo e BI | Plano | Nenhum código. |
@@ -104,7 +104,7 @@ Pronto quando: trocar o rulebook muda o resultado da validação sem tocar em ne
 Objetivo: um lugar só com tudo de cada contrato, por versão. Fecha a camada **Registro** e a parte "guarda as regras
 de qualidade e os SLAs" da ideia.
 
-- [ ] Criar o `moenda plan` comparando dois arquivos de contrato (o novo e o anterior, de uma pasta ou do Git): diferenças de schema, qualidade e segurança, artefatos afetados, compatibilidade e versão exigida; saída legível e em JSON, código de saída para o CI (seção 12 da visão). Não depende do registro, então pode sair antes do resto do marco.
+- [x] Criar o `moenda plan` comparando dois arquivos de contrato (o novo e o anterior, de uma pasta ou do Git): diferenças de schema, qualidade e segurança, artefatos afetados, compatibilidade e versão exigida; saída legível e em JSON, código de saída para o CI (seção 12 da visão). Não depende do registro, então pode sair antes do resto do marco.
 - [ ] Decidir onde fica o registro (decisão em aberto 3 da visão). Recomendação: Git para escrever e revisar, S3 para o orquestrador ler.
 - [ ] Criar o pacote `core/` com o modelo do contrato e do bundle, usado pelo gerador e pelo orquestrador.
 - [ ] Gerar o bundle completo: `contract.odcs.yaml`, `validation.json`, `ingestion.yml`, `transformation/`, `quality.yml` e `sla.yml`.

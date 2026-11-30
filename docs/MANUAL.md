@@ -247,6 +247,35 @@ moenda campos --ddl C:\caminho\da\tabela.sql -o fields.py
 moenda campos --ddl C:\caminho\da\tabela.sql --language scala -o Columns.scala
 ```
 
+**Ver o que uma mudança no contrato faz, antes de gerar** (`moenda plan`). Compara o contrato com a versão anterior
+e mostra o que mudou, os artefatos afetados e a versão que a mudança exige. Não grava nada.
+```powershell
+moenda plan contracts\loja\cliente.odcs.yaml                                    # contra o último commit (HEAD)
+moenda plan contracts\loja --git-ref main                                       # a pasta inteira contra a main
+moenda plan novo\cliente.odcs.yaml --base antigo\cliente.odcs.yaml              # contra outro arquivo
+moenda plan contracts\loja --json                                               # para o CI
+```
+```
+Contrato   loja-cliente   1.0.0 → 1.1.0
+Schema     + cliente.phone: VARCHAR(20)
+           - cliente.city: VARCHAR(80) removida  quebra compatibilidade
+Qualidade  + cliente.phone: nullValues mustBe 0 (warning)
+Segurança  + cliente.phone: criptografada
+Artefatos  ingestion.yml, transformação
+Versão     a mudança exige MAJOR; a versão subiu: minor
+Bloqueado: a mudança exige versão MAJOR (2.0.0); o arquivo diz 1.1.0
+```
+
+| A mudança | Exige |
+|---|---|
+| Tabela ou coluna removida, tipo alterado, chave alterada, coluna que deixa de ser obrigatória, dataset ou partição da raw alterados, nome na staging alterado | MAJOR |
+| Tabela ou coluna nova, regra de qualidade, criptografia, classificação, modo de carga, mapeamento da origem, linguagem da transformação | MINOR |
+| Só descrição, dono, tags, domínio ou servidores | PATCH |
+
+O comando sai com código 1 quando a versão do arquivo não sobe o que a mudança exige (ou desce), e 0 nos outros casos;
+use isso no CI. Sem `--base`, a versão anterior vem do Git (`HEAD`); um arquivo que não existia lá é um contrato novo.
+Cada plan tem um id (o hash das duas versões): se qualquer uma mudar, o id muda.
+
 ---
 
 ## 5. Nomes das colunas com LLM (opcional)

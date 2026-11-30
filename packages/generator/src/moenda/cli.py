@@ -3,6 +3,7 @@
 Uso:
     moenda generate --contract actor.odcs.yaml                      # ingestion.yml + transformação
     moenda generate --ddl schema.sql --sample data.csv --dataset vendas
+    moenda plan contracts/vendas/cliente.odcs.yaml                  # o que a mudança faria (vs. git HEAD)
 """
 
 from __future__ import annotations
@@ -378,6 +379,128 @@ def generate(ctx: click.Context, sample_path: str | None, dataset: str | None, p
         console.print(f"\n[bold red]Erro:[/bold red] {e}")
         sys.exit(1)
     if failed:
+        sys.exit(1)
+
+
+def _anterior_do_git(arquivo: Path, ref: str, explicito: bool) -> tuple[str | None, str]:
+    """Texto do contrato na revisão `ref` do Git → (texto ou None se não existia, origem)."""
+    import subprocess
+
+    pasta = arquivo.resolve().parent
+
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(pasta), *args], capture_output=True, text=True, encoding="utf-8")
+
+    try:
+        dentro = git("rev-parse", "--is-inside-work-tree").returncode == 0
+    except FileNotFoundError:
+        dentro = False
+    if not dentro:
+        if explicito:
+            raise click.UsageError(f"{arquivo} não está num repositório Git; use --base")
+        return None, "sem Git: tratado como contrato novo (use --base para comparar com um arquivo)"
+    if git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode != 0:
+        raise click.UsageError(f"Revisão Git inexistente: {ref}")
+    r = git("show", f"{ref}:./{arquivo.name}")
+    if r.returncode != 0:
+        return None, f"não existe em {ref}: contrato novo"
+    return r.stdout, f"git {ref}"
+
+
+def _pares_do_plan(contrato: Path, base: str | None, git_ref: str | None) -> list[tuple[Path, str | None, str]]:
+    """[(arquivo novo, texto anterior ou None, de onde veio o anterior)] para um arquivo ou uma pasta."""
+    if contrato.is_dir():
+        arquivos = sorted(contrato.rglob("*.odcs.yaml"))
+        if not arquivos:
+            raise click.UsageError(f"Nenhum *.odcs.yaml em {contrato}")
+    else:
+        arquivos = [contrato]
+
+    pares = []
+    for arquivo in arquivos:
+        if base:
+            b = Path(base)
+            if contrato.is_dir():
+                if not b.is_dir():
+                    raise click.UsageError("Com uma pasta de contratos, --base também precisa ser uma pasta")
+                b = b / arquivo.relative_to(contrato)
+            elif b.is_dir():
+                b = b / arquivo.name
+            if b.is_file():
+                pares.append((arquivo, b.read_text(encoding="utf-8"), str(b)))
+            else:
+                pares.append((arquivo, None, f"{b} não existe: contrato novo"))
+        else:
+            texto, origem = _anterior_do_git(arquivo, git_ref or "HEAD", explicito=git_ref is not None)
+            pares.append((arquivo, texto, origem))
+    return pares
+
+
+_SIMBOLO = {"+": "[green]+[/green]", "-": "[red]-[/red]", "~": "[yellow]~[/yellow]"}
+_AREAS = ("schema", "qualidade", "segurança", "carga", "origem", "metadados")
+
+
+def _mostrar_plan(arquivo: Path, p, origem: str) -> None:
+    from rich.markup import escape
+
+    anterior = p.versao_anterior or "—"
+    console.print(f"\n[bold]{escape(str(arquivo))}[/bold]  [dim]plan {p.id} · anterior: {escape(origem)}[/dim]")
+    console.print(f"  Contrato   {escape(p.contrato)}   {escape(anterior)} → {escape(p.versao_nova)}")
+    if not p.mudancas:
+        console.print("  [green]Nenhuma mudança.[/green]")
+    for area in _AREAS:
+        linhas = [m for m in p.mudancas if m.area == area]
+        for i, m in enumerate(linhas):
+            rotulo = area.capitalize() if i == 0 else ""
+            onde = ".".join(x for x in (m.tabela, m.alvo) if x and x != "tabela") or m.tabela or m.alvo
+            nivel = "  [red]quebra compatibilidade[/red]" if m.nivel == "major" else ""
+            console.print(f"  {rotulo:<10} {_SIMBOLO[m.tipo]} {escape(onde)}: {escape(m.detalhe)}{nivel}")
+    if p.artefatos:
+        console.print(f"  Artefatos  {', '.join(p.artefatos)}")
+    if p.mudancas:
+        console.print(f"  Versão     a mudança exige {p.exigida.upper()}; a versão subiu: {p.salto}")
+    for aviso in p.avisos:
+        console.print(f"  [yellow]Aviso:[/yellow] {escape(aviso)}")
+    for bloqueio in p.bloqueios:
+        console.print(f"  [bold red]Bloqueado:[/bold red] {escape(bloqueio)}")
+
+
+@main.command()
+@click.argument("contrato", type=click.Path(exists=True, path_type=Path))
+@click.option("--base", default=None, type=click.Path(exists=True),
+              help="Versão anterior: um arquivo .odcs.yaml (ou uma pasta, se CONTRATO for uma pasta)")
+@click.option("--git-ref", default=None,
+              help="Versão anterior no Git (ex: main, HEAD~1, v1.2.0). Default sem --base: HEAD")
+@click.option("--json", "como_json", is_flag=True, help="Saída em JSON, para o CI")
+def plan(contrato: Path, base: str | None, git_ref: str | None, como_json: bool):
+    """Mostra o que uma mudança no contrato faria, sem gravar nada.
+
+    Compara CONTRATO (arquivo ou pasta de *.odcs.yaml) com a versão anterior e mostra o que mudou, os artefatos
+    afetados e a versão que a mudança exige. Sai com código 1 quando a versão do arquivo não cumpre o exigido.
+    """
+    import json
+
+    from moenda.plan import criar_plan
+
+    if base and git_ref:
+        raise click.UsageError("Use --base ou --git-ref, não os dois")
+    resultados = []
+    for arquivo, anterior, origem in _pares_do_plan(contrato, base, git_ref):
+        try:
+            p = criar_plan(arquivo.read_text(encoding="utf-8"), anterior)
+        except ValueError as e:
+            raise click.ClickException(f"{arquivo}: {e}") from None
+        resultados.append((arquivo, p, origem))
+
+    if como_json:
+        click.echo(json.dumps([{"arquivo": str(a), "anterior": o, **p.to_dict()} for a, p, o in resultados],
+                              ensure_ascii=False, indent=2))
+    else:
+        for arquivo, p, origem in resultados:
+            _mostrar_plan(arquivo, p, origem)
+        bloqueados = sum(p.bloqueado for _, p, _ in resultados)
+        console.print(f"\n{len(resultados)} contrato(s), {bloqueados} bloqueado(s). O plan não alterou nada.")
+    if any(p.bloqueado for _, p, _ in resultados):
         sys.exit(1)
 
 

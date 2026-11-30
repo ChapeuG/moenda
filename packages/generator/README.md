@@ -13,6 +13,7 @@ pip install -e "packages/generator[ui]"
 
 moenda ui                                   # interface: contrato → campos → validação → geração
 moenda generate --contract actor.odcs.yaml  # ou pela linha de comando
+moenda plan actor.odcs.yaml                 # o que mudou desde o último commit, e a versão exigida
 ```
 
 Passo a passo completo: **[docs/MANUAL.md](../../docs/MANUAL.md)**.

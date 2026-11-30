@@ -52,6 +52,8 @@ transformação ──▶ projeto PySpark ou Scala (raw → staging Delta)
 - **Data Contract Studio**: interface para sair de uma DDL ou de um arquivo e chegar a um contrato ODCS revisado.
 - **Nomenclatura padronizada**: nomes de coluna propostos e conferidos por heurística ou por LLM (opcional).
 - **Pipeline gerada**: `ingestion.yml` para o orquestrador e projeto de transformação em PySpark ou Scala.
+- **Plan antes de mudar**: `moenda plan` mostra o que uma versão nova do contrato muda, os artefatos afetados e
+  se a versão subiu o suficiente; no CI, bloqueia a mudança que quebra quem consome.
 - **Qualidade e privacidade na carga**: regras `notNull`, `unique` e `rowCount` e criptografia de colunas sensíveis.
 - **Padrão aberto**: o contrato continua ODCS puro, compatível com o [`datacontract-cli`](https://github.com/datacontract/datacontract-cli).
 
@@ -78,6 +80,7 @@ Para os seus contratos, use a interface ou a linha de comando:
 pip install -e "packages/generator[ui]"
 moenda ui                                                     # contrato → campos → validação → geração
 moenda generate --contract contracts/<dataset>/<tabela>.odcs.yaml
+moenda plan contracts/<dataset>                               # o que mudou desde o último commit
 ```
 
 ### Extras da instalação
@@ -108,7 +111,7 @@ Quem tem outra arquitetura aproveita a primeira parte e ignora a segunda.
 |---|---|---|
 | M0 | Pronto para abrir: licença, exemplo que roda de ponta a ponta, nome e dependências | ✅ Feito |
 | M1 | Regras da empresa (rulebook) e `moenda validate` no CI | Próximo |
-| M2 | `moenda plan` (o impacto de cada mudança antes de aplicar), registro e versões | Planejado |
+| M2 | `moenda plan` (o impacto de cada mudança antes de aplicar), registro e versões | Em andamento: `moenda plan` pronto |
 | M3 | Eventos de carga, SLA e drift de schema virando proposta de contrato | Planejado |
 | M4 | Página de catálogo e saúde das tabelas | Planejado |
 | M5 | Publicadores AWS (CloudWatch, Glue) | Planejado |

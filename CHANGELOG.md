@@ -6,6 +6,13 @@ Todas as mudanças que importam para quem usa a Moenda ficam aqui. O formato seg
 
 ## [Não lançado]
 
+### Adicionado
+
+- `moenda plan`: compara o contrato com a versão anterior (Git, arquivo ou pasta) e mostra as mudanças de schema,
+  qualidade, segurança, carga e origem, os artefatos afetados e a versão exigida (MAJOR, MINOR ou PATCH). Sai com
+  código 1 quando a versão do arquivo não cumpre o exigido; `--json` para o CI.
+- Data Contract Studio com a marca da Moenda: ícone, logo e a paleta Esmeralda.
+
 Próximo marco: regras da empresa (rulebook) e `moenda validate` para o CI. Veja o [roadmap](docs/ROADMAP.md).
 
 ## [0.1.0] - 2026-11-29
