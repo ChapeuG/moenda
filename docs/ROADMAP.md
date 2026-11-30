@@ -29,6 +29,7 @@ JSON no S3, staging em Delta, EMR e Glue). Quem tem outra arquitetura usa a vali
 | Validação | Parcial | Nomenclatura, tipagem e glossário estão fixos em `standards/` (`nomenclatura.py`, `tipagem.py`, `glossary.py`). Não existe um comando que só valide o contrato. |
 | Conferir o dado contra o contrato | Não existe | `pipeline.py` não compara o schema lido com o do contrato, e `catalog.py` recria a tabela quando o schema muda. |
 | Registro dos contratos e artefatos | Parcial | `publish.py` envia só o `ingestion.yml` para o S3. O contrato, a transformação e as regras de qualidade não são guardados, e não há versão. |
+| Plan e drift | Não existe | Nenhum comando mostra o impacto de uma mudança antes de aplicá-la, e o orquestrador não compara o schema lido com o do contrato. |
 | Métricas de cada carga | Parcial | O orquestrador escreve o resultado no log. `TableResult` não guarda a contagem de linhas, e o resultado das regras de qualidade se perde ao fim da carga. |
 | Qualidade e SLA | Parcial | Três regras executadas (`notNull`, `unique`, `rowCount`), só antes da raw. O `slaProperties` está no contrato, mas nenhum código o lê. |
 | Publicar em monitoria, catálogo e BI | Plano | Nenhum código. |
@@ -94,6 +95,7 @@ Antes de começar: decidir o que o contrato governa (ver [decisões](#decisões-
 - [ ] Trocar a etapa Validação do Studio para usar o rulebook.
 - [ ] Sugerir regras de qualidade a partir da amostra (nulos, unicidade, faixas), usando o perfilador que já existe; a pessoa aceita ou descarta.
 - [ ] Conferir o schema real contra o contrato a cada carga: levar colunas e tipos esperados no `ingestion.yml`, comparar com o que foi lido e falhar (ou avisar, conforme a severidade) quando uma coluna some, aparece ou muda de tipo.
+- [ ] Gravar a diferença encontrada num arquivo (`drift.json`: contrato, versão, colunas novas, removidas e com tipo alterado), no formato que o `moenda plan` lê no M3. É o primeiro **estado observado** (seção 12 da visão).
 
 Pronto quando: trocar o rulebook muda o resultado da validação sem tocar em nenhum arquivo `.py`, e uma coluna removida na origem faz a carga falhar com uma mensagem que cita o contrato.
 
@@ -102,18 +104,19 @@ Pronto quando: trocar o rulebook muda o resultado da validação sem tocar em ne
 Objetivo: um lugar só com tudo de cada contrato, por versão. Fecha a camada **Registro** e a parte "guarda as regras
 de qualidade e os SLAs" da ideia.
 
+- [ ] Criar o `moenda plan` comparando dois arquivos de contrato (o novo e o anterior, de uma pasta ou do Git): diferenças de schema, qualidade e segurança, artefatos afetados, compatibilidade e versão exigida; saída legível e em JSON, código de saída para o CI (seção 12 da visão). Não depende do registro, então pode sair antes do resto do marco.
 - [ ] Decidir onde fica o registro (decisão em aberto 3 da visão). Recomendação: Git para escrever e revisar, S3 para o orquestrador ler.
 - [ ] Criar o pacote `core/` com o modelo do contrato e do bundle, usado pelo gerador e pelo orquestrador.
 - [ ] Gerar o bundle completo: `contract.odcs.yaml`, `validation.json`, `ingestion.yml`, `transformation/`, `quality.yml` e `sla.yml`.
 - [ ] Normalizar em `quality.yml` todas as regras do contrato, inclusive as que o orquestrador ainda não executa.
 - [ ] Trocar o `--publish-s3` por `moenda publish`, que grava o bundle inteiro em `<dataset>/<tabela>/<versão>/`. Aceitar pasta local como destino, para testar sem AWS.
 - [ ] Separar o registro por ambiente e definir como um contrato é promovido de dev para produção.
-- [ ] Comparar com a versão ativa e detectar quebra de compatibilidade (coluna removida, tipo alterado, chave alterada); bloquear se a versão MAJOR não subir.
-- [ ] Criar `moenda diff` para mostrar o que mudou entre duas versões.
+- [ ] Fazer o `moenda plan` comparar com a versão ativa do registro e bloquear quando a mudança quebra compatibilidade (coluna removida, tipo alterado, chave alterada) e a versão MAJOR não sobe.
+- [ ] Fazer o `moenda publish` aceitar só um plan aprovado: o plan tem identificação (hash do contrato e da versão anterior), e um contrato alterado depois da aprovação invalida o plan.
 - [ ] Registrar os consumidores de cada contrato (quem usa e como avisar), para a quebra de compatibilidade ter destinatário.
 - [ ] Fazer o orquestrador ler o `ingestion.yml` a partir do registro.
 
-Pronto quando: publicar duas versões de um contrato deixa as duas no registro, e remover uma coluna sem subir a MAJOR é recusado.
+Pronto quando: o `moenda plan` mostra o impacto de uma mudança antes de gravar qualquer coisa, publicar duas versões de um contrato deixa as duas no registro, e remover uma coluna sem subir a MAJOR é recusado.
 
 ## M3 — Eventos de carga e SLA
 
@@ -130,8 +133,9 @@ Antes de começar: decidir se a transformação continua como código gerado ou 
 - [ ] Ampliar as regras de qualidade executadas (hoje: `notNull`, `unique`, `rowCount`): valores aceitos, faixa numérica, expressão regular.
 - [ ] Rodar as regras de qualidade na staging, que é o que o consumidor lê, e não só antes da raw.
 - [ ] Criar uma interface de envio de métricas, com a gravação em arquivo como primeira implementação.
+- [ ] Transformar o drift de schema em proposta: `moenda plan --drift drift.json` gera o contrato atualizado (colunas novas como rascunho, removidas e alteradas marcadas) e mostra o impacto na ingestão, na transformação e no catálogo. Uma pessoa revisa e aprova; nada muda sozinho.
 
-Pronto quando: depois de uma carga, existe um arquivo que responde "quantas linhas, quanto tempo, quais regras passaram e se o SLA foi cumprido".
+Pronto quando: depois de uma carga, existe um arquivo que responde "quantas linhas, quanto tempo, quais regras passaram e se o SLA foi cumprido", e uma coluna nova na origem chega como um plan de atualização do contrato.
 
 ## M4 — Página de catálogo e saúde
 
@@ -190,6 +194,8 @@ Objetivo: funcionar com o que a empresa já usa, e permitir que terceiros criem 
 
 - Competir com o `datacontract-cli` em `lint`, `import` e `export`: o contrato continua ODCS puro e compatível com ele.
 - Catálogo com vários usuários, login e controle de acesso: quem precisa disso usa OpenMetadata, DataHub ou o catálogo da nuvem, alimentados pelos publicadores.
+- Plataforma web própria (aplicação web, API e banco no lugar do Studio), com vários workspaces e permissões: só depois de haver cofundador e 3 times piloto (decisão 13 da visão). Até lá, o trabalho que prepara essa troca é tirar a lógica do Streamlit para o `core/` (M2).
+- Notebooks, editor de SQL e data warehouse próprio: existem ferramentas maduras para isso, e desviariam do contrato.
 - Extração de regras de PDF, XLSX ou DOCX por LLM: o rulebook é escrito em YAML a partir de um modelo. Volta à fila se aparecer demanda.
 - Recursos novos nos templates Scala: o que existe continua funcionando, e o trabalho novo vai para o PySpark.
 - Agendamento (Airflow, Step Functions): o orquestrador roda uma carga; quem agenda é a empresa.

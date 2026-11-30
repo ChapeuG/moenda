@@ -45,13 +45,28 @@ A ideia não é competir com o CLI deles: o contrato continua ODCS puro, e quem 
 e o Editor deles nos mesmos arquivos. O que acrescentamos é a **automação do caminho inteiro**, do contrato até a
 pipeline rodando e monitorada.
 
+### Referência de posicionamento: o Terraform
+
+A Moenda quer ocupar, no ciclo de vida dos dados, o lugar que o Terraform ocupa na infraestrutura. Não são
+equivalências técnicas exatas; servem para explicar o produto em uma linha.
+
+| Terraform | Moenda |
+|---|---|
+| Infraestrutura como código (HCL) | Engenharia de dados a partir do contrato (ODCS) |
+| Recursos de infraestrutura | Ativos de dados: tabelas, pipelines, regras de qualidade |
+| `terraform plan` / `apply` | `moenda plan` / `apply` (seção 12) |
+| Estado da infraestrutura | Estado observado dos ativos (eventos de carga, schema real) |
+| Drift de infraestrutura | Contract drift: o real diverge do contrato (seção 12) |
+| Providers | Conectores e publicadores |
+
 ## 4. Princípios
 
 1. **O contrato é a única fonte da verdade.** Nada é digitado duas vezes. Se está no catálogo, veio do contrato.
 2. **O contrato diz O QUÊ; a configuração da plataforma diz ONDE.** O contrato não sabe que existe Datadog: quem
    decide para onde publicar é o `platform.yaml` de cada ambiente.
 3. **Padrões abertos.** ODCS no contrato, YAML versionado, plugins em Python, Terraform/APIs oficiais nos destinos.
-4. **Tudo tem `plan` antes de `apply`.** Toda publicação mostra o que vai mudar (como o `terraform plan`) antes de mudar.
+4. **Tudo tem `plan` antes de `apply`.** Toda mudança relevante mostra antes o que vai mudar, como o `terraform plan`:
+   uma versão nova do contrato, os artefatos que ela regenera e cada publicação. O plan não altera nada.
 5. **Idempotente.** Publicar o mesmo contrato duas vezes não duplica nada.
 6. **Sem segredo no contrato.** Só referências (ARN de secret, nome de role).
 7. **Humano no controle.** O LLM sugere (nomes, regras extraídas do PDF); uma pessoa revisa e aprova.
@@ -89,6 +104,19 @@ O fluxo tem dois momentos:
 - **Em tempo de execução** (a cada carga): o orquestrador emite métricas e resultados de qualidade com nomes
   padronizados, e os monitores criados na publicação passam a acompanhar esses números.
 
+### Control plane e data plane
+
+As camadas se dividem em dois planos, e os dados nunca passam pelo primeiro:
+
+| Plano | O que faz | Onde roda | Peças |
+|---|---|---|---|
+| **Control plane** | Contratos, versões, regras, planos, registro, catálogo e governança | Onde a empresa escolher: a máquina da pessoa, o CI ou, no futuro, um serviço da Moenda | CLI, Studio, `moenda plan`, registro |
+| **Data plane** | Lê a origem, aplica qualidade e criptografia, grava raw e staging | Sempre na infraestrutura do cliente | Orquestrador, projeto de transformação, Spark, S3, Glue |
+
+O control plane só troca metadados com o data plane: ele entrega o bundle e recebe os eventos de carga. Essa
+separação já existe na prática (o orquestrador roda no cluster do cliente e lê só o `ingestion.yml`) e é o que
+permite, mais tarde, oferecer o control plane como serviço sem processar o dado de ninguém.
+
 ### Camadas
 
 | Camada | Responsabilidade | Hoje |
@@ -113,6 +141,9 @@ O fluxo tem dois momentos:
 | **Publicador** (*publisher*) | Plugin que leva o contrato a um destino (Datadog, SageMaker Catalog...). Implementa `plan` e `apply`. |
 | **platform.yaml** | Configuração por ambiente: quais publicadores estão ligados, contas, regiões, credenciais (por referência). |
 | **Evento de carga** | Registro padronizado de cada execução (linhas lidas, duração, partição, resultado de cada regra de qualidade). |
+| **Plan** | Relatório do que uma mudança faria, sem fazer nada: diferenças de schema, qualidade e segurança, artefatos afetados, compatibilidade e versão exigida. |
+| **Estado observado** | O que a origem e as cargas mostram de fato: schema lido, linhas, regras que passaram, atraso em relação ao SLA. |
+| **Contract drift** | Diferença entre o contrato (estado desejado) e o estado observado. Vira um plan de atualização do contrato, que uma pessoa aprova. |
 
 ## 7. Regras de modelagem — o ambiente na interface
 
@@ -303,6 +334,47 @@ draft ──▶ em revisão ──▶ active ──▶ deprecated ──▶ reti
 - **Publicação automática**: ao virar `active`, o bundle é compilado, registrado e publicado em todos os destinos
   ligados no `platform.yaml` daquele ambiente.
 - **Deprecação**: ao marcar `deprecated`, o catálogo mostra o aviso e os consumidores são notificados.
+- **Estados do ODCS**: os nomes acima são os do campo `status` do padrão; "em revisão" é o PR aberto, não um status
+  novo no arquivo. Validado ou não é resultado da validação, e implantado ou não é estado da pipeline: nenhum dos
+  dois vira status do contrato.
+
+### `moenda plan`: o que muda antes de mudar
+
+O `moenda plan` compara o contrato novo com a versão anterior (no registro, no Git ou num arquivo) e mostra o que a
+mudança faria, sem gravar nada:
+
+```
+moenda plan contracts/vendas/cliente.odcs.yaml
+
+Contrato   vendas.cliente      1.2.0 → 1.3.0
+Schema     + telefone VARCHAR(20)
+           ~ documento INT → VARCHAR(14)       quebra compatibilidade
+           - campo_legado                      quebra compatibilidade
+Qualidade  + telefone: nullValues = 0
+Segurança  + telefone: criptografar
+Artefatos  ~ ingestion.yml   ~ projeto de transformação   ~ catalog.json
+Versão     a mudança exige MAJOR (2.0.0); o arquivo diz 1.3.0 → bloqueado
+```
+
+Regras: o plan não altera nada; tem uma identificação (hash do contrato e da versão anterior); o apply só aceita
+o plan aprovado, e um contrato alterado depois da aprovação invalida o plan. O mesmo plan serve ao CI (saída em
+JSON e código de saída), ao PR e à interface.
+
+### Estado observado e contract drift
+
+Gerar a pipeline não encerra o trabalho: a Moenda compara o que o contrato promete com o que acontece.
+
+| Estado desejado (contrato) | Estado observado | De onde vem |
+|---|---|---|
+| Schema definido | Schema lido na origem | Orquestrador, a cada carga (M1) |
+| Qualidade esperada | Resultado de cada regra | Evento de carga (M3) |
+| SLA e frequência | Atraso e frequência reais | Evento de carga (M3) |
+| Criptografia exigida | Colunas criptografadas na raw | Evento de carga (M3) |
+| Pipeline planejada | Pipeline publicada | Registro (M2) |
+
+Quando os dois divergem, há **contract drift**. O primeiro caso é o schema da origem: uma coluna nova, removida ou com
+outro tipo. A carga falha (ou avisa, conforme a severidade) e a diferença vira um plan de atualização do contrato,
+com o impacto na ingestão, na transformação e no catálogo. Uma pessoa revisa e aprova; nada muda sozinho.
 
 ## 13. Interface (Studio)
 
@@ -344,8 +416,8 @@ Resumo dos marcos. A lista de tarefas de cada um, na ordem de execução, está 
 | **Base** (já feito) | Contrato ODCS, Studio de 4 etapas, `ingestion.yml`, orquestrador, transformação PySpark/Scala, monorepo | Uma tabela nova sai com pipeline gerada |
 | **M0 — Pronto para abrir** | Licença, exemplo que roda do início ao fim, pacote renomeado para `moenda`, dependências de LLM como extras, guia de contribuição | Quem clona vê o fluxo funcionar em poucos minutos |
 | **M1 — Regras da empresa** | Rulebook em YAML; padrões atuais migrados para ele; comando `moenda validate`; conferência do schema real contra o contrato a cada carga | Cada empresa usa o próprio padrão, sem mexer no código; mudança na origem não passa despercebida |
-| **M2 — Registro e versões** | Compilação do bundle completo; registro em S3/Git por ambiente; versionamento e detecção de quebra de compatibilidade; consumidores de cada contrato | Um lugar só com tudo de cada contrato e versão |
-| **M3 — Eventos de carga e SLA** | Evento padronizado gravado pelo orquestrador a cada carga; cálculo do atraso em relação ao SLA; mais regras de qualidade, executadas também na staging | Cada carga deixa um registro de linhas, duração, regras e SLA |
+| **M2 — Registro e versões** | `moenda plan`; compilação do bundle completo; registro em S3/Git por ambiente; versionamento e detecção de quebra de compatibilidade; consumidores de cada contrato | Toda mudança mostra o impacto antes; um lugar só com tudo de cada contrato e versão |
+| **M3 — Eventos de carga e SLA** | Evento padronizado gravado pelo orquestrador a cada carga; cálculo do atraso em relação ao SLA; mais regras de qualidade, executadas também na staging; drift de schema vira plan de atualização do contrato | Cada carga deixa um registro de linhas, duração, regras e SLA; mudança na origem chega como proposta |
 | **M4 — Página de catálogo e saúde** | A visão própria como site estático gerado do registro (`moenda docs`): catálogo, saúde e mudanças | Catálogo e monitoria funcionando sem nenhuma ferramenta externa |
 | **M5 — AWS** | Interface de publicador; Glue Data Catalog; CloudWatch (métricas, alarmes, dashboard); depois Lake Formation e SageMaker Catalog | O mesmo catálogo e monitoria dentro da AWS |
 | **M6 — Outras ferramentas e comunidade** | Datadog, Grafana, Quick Suite, notificações, Terraform; documentação de plugins, site; mais tarde GCP, Azure e linhagem | Funciona com as ferramentas que a empresa já tem; terceiros criam publicadores |
@@ -373,6 +445,10 @@ Resumo dos marcos. A lista de tarefas de cada um, na ordem de execução, está 
     por um site estático gerado do registro, `moenda docs`; as telas no Studio ficam para depois.)
 12. **Promessa da primeira versão pública**: a validação contra as regras da empresa serve a qualquer stack; a
     pipeline gerada só serve a quem tem a arquitetura de referência. (recomendação: a validação é a promessa central.)
+13. **Plataforma web própria** (aplicação web com API e banco, no lugar do Studio em Streamlit): quando começa?
+    É o control plane como produto, com várias telas, usuários e histórico. (recomendação: só depois de haver
+    cofundador e 3 times piloto. Até lá, a interface é o Studio para escrever contratos e o site estático do M4 para
+    ler; a lógica continua saindo do Streamlit para o `core/`, para a troca futura não reescrever regras.)
 
 ## 17. Riscos
 
@@ -384,3 +460,4 @@ Resumo dos marcos. A lista de tarefas de cada um, na ordem de execução, está 
 | Contrato vira burocracia | O Studio preenche quase tudo a partir da DDL/schema; o rulebook mostra o erro e como corrigir. |
 | Segredos vazarem | Contrato e `platform.yaml` só guardam referências (ARN); credenciais ficam no Secrets Manager. |
 | Escopo grande demais | Roadmap por marcos, cada um entregando valor sozinho; publicadores além de CloudWatch/Glue ficam para a comunidade. |
+| Interface antes da funcionalidade | Telas de produto (catálogo, pipelines, saúde) só mostram dado real; módulo sem dado não aparece. Plan e drift vêm antes da plataforma web (decisão 13). |
