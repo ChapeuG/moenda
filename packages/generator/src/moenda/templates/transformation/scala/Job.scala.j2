@@ -1,0 +1,47 @@
+package pipeline.tables.{{ package }}
+
+import pipeline.core.{Catalog, Cloud, Delta, Frames}
+import org.apache.spark.sql.SparkSession
+import org.apache.spark.sql.functions.{col, date_format, lit}
+import org.apache.spark.sql.types.{StringType, StructField, StructType}
+import org.apache.spark.storage.StorageLevel
+
+import java.sql.Timestamp
+import java.time.format.DateTimeFormatter
+import java.time.{Instant, ZoneOffset}
+
+/** Carga da tabela {{ table_name }}: raw (JSON da ingestão) -> camada tratada (Delta) -> catálogo. */
+object {{ processor }} {
+  val Table = {{ model }}
+
+  def run(params: Map[String, String])(implicit spark: SparkSession): Unit = {
+    val source = params("data_source")
+    val target = params("output_uri")
+    val database = params.get("database").filter(_.nonEmpty).getOrElse(Table.database)
+    val root = params.get("s3_base_path").filter(_.nonEmpty).getOrElse(Cloud.basePath(target))
+
+    // Um único instante para a carga toda, decidido no driver
+    val started = Instant.now()
+    val runDay = started.atZone(ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("yyyyMMdd"))
+
+    val raw = spark.read.schema(StructType(Table.sourceColumns.map(StructField(_, StringType)))).json(source)
+    val conformed = Frames.conform(raw, Table)
+    val partitioned = conformed
+{% for p in partitions %}
+      .withColumn("{{ p.name }}", {{ p.expression }})
+{% endfor %}
+    val withLookups = Frames.addLookups(partitioned, Table.lookups, root)
+    val latest = Frames.latestPerKey(withLookups, Table.keys, Table.orderBy)
+    val df = Frames.stamp(latest, Timestamp.from(started)).persist(StorageLevel.MEMORY_AND_DISK)
+
+    try {
+      val action = Delta.upsert(spark, df, target, Table.keys, Table.partitions, Table.rowBytes)
+      val name = Table.qualifiedName(Some(database))
+      Catalog.ensureTable(spark, name, df.schema, Table.partitions, target, Table.comment, Table.comments)
+      val added = Catalog.addPartitions(spark, name, df, Table.partitions)
+      println(s"$name: tabela Delta $action, $added partição(ões) registrada(s)")
+    } finally {
+      df.unpersist()
+    }
+  }
+}

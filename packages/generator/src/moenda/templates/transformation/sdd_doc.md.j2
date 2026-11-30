@@ -1,0 +1,79 @@
+# {{ table_name }} — especificação da tabela
+
+Gerado pela Moenda. Os itens marcados com ⚠️ **A confirmar** dependem de quem conhece o dado.
+
+## Resumo
+
+- **Tabela:** `{{ database }}.{{ table_name }}`
+- **Descrição:** {{ table_comment }}
+- **Origem:** `{{ source_table }}` ({{ source_db }}), lida pelo orquestrador com
+  `ingestion-config/{{ dataset }}/{{ table_name }}.ingestion.yml` e gravada na raw em JSON gzip.
+- **Chave:** {% if merge_keys %}{% for k in merge_keys %}`{{ k }}`{% if not loop.last %}, {% endif %}{% endfor %} (definida por: {{ merge_keys_source }}){% else %}⚠️ **A confirmar:** nenhuma chave definida; informe `--merge-keys`.{% endif %}
+
+- **Partições:** {% for p in partitions %}`{{ p.name }}`{% if not loop.last %}, {% endif %}{% endfor %}
+
+{% if merge_keys_source == "heurística" %}
+
+⚠️ **A confirmar:** a chave foi escolhida pela primeira coluna obrigatória. Se ela não for única, linhas serão
+sobrescritas; informe `--merge-keys`.
+{% endif %}
+{% if partition_inferred %}
+
+⚠️ **A confirmar:** a partição de negócio veio da coluna `{{ partition_source_raw }}`, escolhida pela Moenda.
+Confirme ou informe `--partition-col`.
+{% elif not partition_source_raw %}
+
+⚠️ **A confirmar:** a origem não tem coluna de data; a tabela fica particionada só pelo dia da carga.
+{% endif %}
+
+## Colunas
+
+| Na raw | Na camada tratada | Tipo | Conversão | Formato | Comentário |
+|---|---|---|---|---|---|
+{% for f in fields %}
+| `{{ f.source }}` | `{{ f.target }}` | {{ f.data_type }} | {{ f.transformation or "nenhuma" }} | {{ f.source_format or "-" }} | {{ f.comment }}{% if f.encrypted %} (chega criptografada da ingestão){% endif %} |
+{% endfor %}
+| — | `dh_inclusao` | TimestampType | — | - | Momento em que a linha entrou na camada tratada. |
+| — | `dh_alteracao` | TimestampType | — | - | Momento da última alteração da linha na camada tratada. |
+{% for p in partitions %}
+| — | `{{ p.name }}` | StringType | — | yyyyMMdd | {{ p.comment }} |
+{% endfor %}
+
+Conversões: `default` aplica a regra do tipo (texto: `trim` + maiúsculas; números: `cast`; data e hora: limpeza do
+texto + `to_date`/`to_timestamp`; sim/não: `S`/`N`/`true`/`false` → booleano). `format` usa o formato da coluna.
+`centavos` divide o inteiro da origem por 100. `nenhuma` mantém o valor como veio.
+
+## Regras
+
+{% if encrypted %}
+- Chegam criptografadas e não são convertidas: {% for f in encrypted %}`{{ f.target }}`{% if not loop.last %}, {% endif %}{% endfor %}.
+{% endif %}
+{% if cents %}
+- Guardadas em centavos na origem: {% for f in cents %}`{{ f.target }}`{% if not loop.last %}, {% endif %}{% endfor %}.
+{% endif %}
+- Quando a mesma chave aparece mais de uma vez na carga, fica a linha com `{{ timestamp_field }}` mais recente.
+
+⚠️ **A confirmar:** valores aceitos por coluna, regras condicionais e colunas calculadas.
+
+## Relações
+
+{% if relationships %}
+| Coluna | Aponta para |
+|---|---|
+{% for r in relationships %}
+| `{{ r.staging }}` (raw: `{{ r.raw }}`) | `{{ r.to }}` |
+{% endfor %}
+
+A carga lê só esta tabela; as relações ficam registradas para quem consulta a camada tratada.
+{% else %}
+Nenhuma relação declarada no contrato.
+{% endif %}
+
+⚠️ **A confirmar:** a tabela precisa buscar colunas em tabelas de apoio (`lookups` na definição da tabela)?
+
+## Gravação
+
+1. Primeira carga: grava a tabela Delta inteira, particionada, com arquivos de ~128 MB ({{ avg_row_size }} bytes por linha, estimado).
+2. Cargas seguintes: MERGE pela chave, com `<=>` (nulo conta como valor); `dh_inclusao` não muda.
+3. Gera o manifesto `symlink_format_manifest`, cria ou atualiza a tabela externa `{{ database }}.{{ table_name }}` no
+   catálogo e registra só as partições desta carga.

@@ -1,0 +1,32 @@
+package pipeline.tables.{{ package }}
+
+import pipeline.core.{ColumnSpec, TableSpec}
+import org.apache.spark.sql.types._
+
+/** Definição da tabela {{ table_name }} — gerada pela Moenda (detalhes em docs_sdd/{{ table_name }}_sdd_doc.md). */
+object {{ model }} extends TableSpec {
+  override val name: String = "{{ table_name }}"
+  override val database: String = "{{ database }}"
+  override val comment: String = "{{ table_comment }}"
+
+  override val columns: Seq[ColumnSpec] = Seq(
+{% for f in fields %}
+    ColumnSpec({{ f.args }}){% if not loop.last %},{% endif %}
+
+{% endfor %}
+  )
+
+  override val keys: Seq[String] = Seq({% for k in merge_keys %}"{{ k }}"{% if not loop.last %}, {% endif %}{% endfor %})
+  override val partitions: Seq[String] = Seq({% for p in partitions %}"{{ p.name }}"{% if not loop.last %}, {% endif %}{% endfor %})
+  override val orderBy: String = "{{ timestamp_field }}"
+
+  override val otherComments: Map[String, String] = Map(
+{% for p in partitions %}
+    "{{ p.name }}" -> "{{ p.comment }}",
+{% endfor %}
+    "dh_inclusao" -> "Momento em que a linha entrou na camada tratada.",
+    "dh_alteracao" -> "Momento da última alteração da linha na camada tratada."
+  )
+
+  override val rowBytes: Int = {{ avg_row_size }}
+}

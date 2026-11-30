@@ -1,0 +1,31 @@
+"""Definição da tabela {{ table_name }} — gerada pela Moenda (detalhes em docs_sdd/{{ table_name }}_sdd_doc.md)."""
+
+from pyspark.sql.types import {{ type_imports | join(", ") }}
+
+from pipeline.core.spec import ColumnSpec, TableSpec
+
+
+class {{ model }}(TableSpec):
+    name = "{{ table_name }}"
+    database = "{{ database }}"
+    comment = "{{ table_comment }}"
+
+    columns = [
+{% for f in fields %}
+        ColumnSpec({{ f.args }}),
+{% endfor %}
+    ]
+
+    keys = [{% for k in merge_keys %}"{{ k }}"{% if not loop.last %}, {% endif %}{% endfor %}]
+    partitions = [{% for p in partitions %}"{{ p.name }}"{% if not loop.last %}, {% endif %}{% endfor %}]
+    order_by = "{{ timestamp_field }}"
+
+    other_comments = {
+{% for p in partitions %}
+        "{{ p.name }}": "{{ p.comment }}",
+{% endfor %}
+        "dh_inclusao": "Momento em que a linha entrou na camada tratada.",
+        "dh_alteracao": "Momento da última alteração da linha na camada tratada.",
+    }
+
+    row_bytes = {{ avg_row_size }}

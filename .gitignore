@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+dist/
+build/
+.claude/
+.idea/
+.vscode/
+
+# Spark local (testes do orquestrador)
+spark-warehouse/
+metastore_db/
+derby.log
+
+# Saídas geradas quando o gerador roda dentro do próprio repositório
+/naming/
+/ingestion-config/
+/*-transformation/
+/packages/*/naming/
+/packages/*/ingestion-config/
+/packages/*/*-transformation/

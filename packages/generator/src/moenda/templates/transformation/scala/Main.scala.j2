@@ -1,0 +1,42 @@
+package pipeline
+
+import pipeline.core.{Args, Cloud, Failures}
+{% for m in models %}
+import pipeline.tables.{{ m.package }}.{{ m.processor }}
+{% endfor %}
+import org.apache.spark.sql.SparkSession
+
+/**
+ * Ponto de entrada dos jobs do dataset {{ dataset }}.
+ * Argumentos: --table_name, --data_source, --output_uri e, opcionais, --database, --s3_base_path, --sqs_arn.
+ */
+object Main {
+
+  val Jobs: Map[String, Map[String, String] => SparkSession => Unit] = Map(
+{% for m in models %}
+    {{ m.processor }}.Table.name -> (p => s => {{ m.processor }}.run(p)(s)){% if not loop.last %},{% endif %}
+
+{% endfor %}
+  )
+
+  def main(argv: Array[String]): Unit = {
+    val params = Args.read(argv)
+    Args.require(params)
+    val table = params("table_name")
+    val job = Jobs.getOrElse(table, throw new IllegalArgumentException(
+      s"--table_name $table não existe neste projeto. Opções: ${Jobs.keys.toSeq.sorted.mkString(", ")}"))
+
+    val spark = SparkSession.builder().appName(s"{{ dataset }}-$table")
+      .config("spark.sql.session.timeZone", "UTC") // o mesmo fuso da ingestão
+      .enableHiveSupport().getOrCreate()
+
+    Failures.guarded(job(params)(spark)).foreach { failure =>
+      System.err.println(s"[${failure.kind.code}] ${failure.kind.hint}\n${failure.detail}")
+      params.get("sqs_arn").filter(_.nonEmpty).foreach { arn =>
+        Cloud.notify(arn, failure.asMessage(Seq("table_name", "data_source", "output_uri")
+          .map(k => k -> params.getOrElse(k, "")).toMap))
+      }
+      throw failure.error
+    }
+  }
+}
