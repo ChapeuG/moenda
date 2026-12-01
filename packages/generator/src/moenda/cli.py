@@ -465,6 +465,55 @@ def _mostrar_plan(arquivo: Path, p, origem: str) -> None:
         console.print(f"  [bold red]Bloqueado:[/bold red] {escape(bloqueio)}")
 
 
+def _ler_uri(uri: str) -> str:
+    if uri.startswith("s3://"):
+        try:
+            import boto3
+        except ImportError:
+            raise click.ClickException("Ler do S3 exige o boto3: pip install boto3") from None
+        bucket, _, key = uri[len("s3://"):].partition("/")
+        return boto3.client("s3").get_object(Bucket=bucket, Key=key)["Body"].read().decode("utf-8")
+    caminho = Path(uri)
+    if not caminho.is_file():
+        raise click.UsageError(f"drift.json não encontrado: {uri}")
+    return caminho.read_text(encoding="utf-8")
+
+
+def _plan_do_drift(contrato: Path, drift_uri: str, saida: Path | None, como_json: bool) -> None:
+    """Proposta de contrato a partir do drift.json → plan contra o contrato atual; grava só com -o."""
+    import json
+
+    from moenda.plan import criar_plan, ler_drift, propor_do_drift
+
+    if contrato.is_dir():
+        raise click.UsageError("Com --drift, CONTRATO precisa ser o arquivo do contrato da tabela")
+    texto = contrato.read_text(encoding="utf-8")
+    try:
+        proposta, avisos = propor_do_drift(texto, ler_drift(_ler_uri(drift_uri)))
+        p = criar_plan(proposta, texto)
+    except ValueError as e:
+        raise click.ClickException(f"{contrato}: {e}") from None
+    p.avisos[:0] = avisos
+
+    if saida:
+        if saida.resolve() == contrato.resolve():
+            raise click.UsageError("-o não pode ser o próprio contrato: grave a proposta à parte e revise")
+        saida.parent.mkdir(parents=True, exist_ok=True)
+        saida.write_text(proposta, encoding="utf-8")
+
+    if como_json:
+        click.echo(json.dumps([{"arquivo": str(contrato), "anterior": "contrato atual", "drift": drift_uri,
+                                "proposta": str(saida) if saida else None, **p.to_dict()}],
+                              ensure_ascii=False, indent=2))
+        return
+    _mostrar_plan(contrato, p, f"este contrato; a versão nova é a proposta do {Path(drift_uri).name}")
+    if saida:
+        console.print(f"\nProposta gravada em {saida}. Revise (tipos e descrições das colunas novas), substitua o "
+                      f"contrato e gere de novo.")
+    else:
+        console.print("\nNada foi gravado. Use -o <arquivo> para gravar a proposta e revisá-la.")
+
+
 @main.command()
 @click.argument("contrato", type=click.Path(exists=True, path_type=Path))
 @click.option("--base", default=None, type=click.Path(exists=True),
@@ -472,11 +521,19 @@ def _mostrar_plan(arquivo: Path, p, origem: str) -> None:
 @click.option("--git-ref", default=None,
               help="Versão anterior no Git (ex: main, HEAD~1, v1.2.0). Default sem --base: HEAD")
 @click.option("--json", "como_json", is_flag=True, help="Saída em JSON, para o CI")
-def plan(contrato: Path, base: str | None, git_ref: str | None, como_json: bool):
+@click.option("--drift", "drift_uri", default=None,
+              help="drift.json do orquestrador (arquivo ou s3://): propõe o contrato atualizado para bater com a origem")
+@click.option("--output", "-o", "saida", default=None, type=click.Path(dir_okay=False, path_type=Path),
+              help="Com --drift: grava a proposta neste arquivo (o contrato original nunca é alterado)")
+def plan(contrato: Path, base: str | None, git_ref: str | None, como_json: bool, drift_uri: str | None,
+         saida: Path | None):
     """Mostra o que uma mudança no contrato faria, sem gravar nada.
 
     Compara CONTRATO (arquivo ou pasta de *.odcs.yaml) com a versão anterior e mostra o que mudou, os artefatos
     afetados e a versão que a mudança exige. Sai com código 1 quando a versão do arquivo não cumpre o exigido.
+
+    Com --drift, compara CONTRATO com uma proposta montada a partir do drift.json gravado pelo orquestrador
+    (colunas novas, removidas e com tipo diferente na origem). Use -o para gravar a proposta e revisá-la.
     """
     import json
 
@@ -484,6 +541,13 @@ def plan(contrato: Path, base: str | None, git_ref: str | None, como_json: bool)
 
     if base and git_ref:
         raise click.UsageError("Use --base ou --git-ref, não os dois")
+    if saida and not drift_uri:
+        raise click.UsageError("-o só vale com --drift")
+    if drift_uri:
+        if base or git_ref:
+            raise click.UsageError("--drift compara o contrato com a proposta: não use --base nem --git-ref junto")
+        _plan_do_drift(contrato, drift_uri, saida, como_json)
+        return
     resultados = []
     for arquivo, anterior, origem in _pares_do_plan(contrato, base, git_ref):
         try:

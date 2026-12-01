@@ -215,3 +215,103 @@ def test_cli_base_e_git_ref_juntos_e_erro(tmp_path):
     arquivo.write_text(_texto(BASE), encoding="utf-8")
     r = CliRunner().invoke(main, ["plan", str(arquivo), "--base", str(arquivo), "--git-ref", "HEAD"])
     assert r.exit_code == 2
+
+
+# ---------------------------------------------------------------- drift → proposta
+
+from moenda.plan import ler_drift, propor_do_drift  # noqa: E402
+
+
+def _drift(**kw) -> dict:
+    """drift.json no formato que o orquestrador grava (ingestion/drift.py, moenda/drift/v1)."""
+    doc = {"apiVersion": "moenda/drift/v1", "contract": {"id": BASE["id"], "version": "1.0.0"},
+           "dataset": "loja", "table": "cliente", "sourceTable": "public.cliente", "env": "prd",
+           "detectedAt": "2026-11-30T12:00:00Z", "added": [], "removed": [], "typeChanged": [], "blocking": []}
+    doc.update(kw)
+    return doc
+
+
+def test_drift_coluna_nova_vira_minor_com_descricao_para_revisar():
+    texto, avisos = propor_do_drift(_texto(BASE), _drift(added=[{"name": "PHONE", "observedType": "varchar(20)"},
+                                                                {"name": "score", "observedType": "decimal(5,2)"}]))
+    proposta = yaml.safe_load(texto)
+    novas = {p["name"]: p for p in _cols(proposta)}
+    assert novas["phone"]["logicalType"] == "string" and novas["score"]["logicalType"] == "number"
+    assert "Revise" in novas["phone"]["description"]
+    assert proposta["version"] == "1.1.0" and avisos == []
+    p = criar_plan(texto, _texto(BASE))
+    assert p.exigida == "minor" and not p.bloqueado
+
+
+def test_drift_removida_e_tipo_alterado_viram_major():
+    texto, _ = propor_do_drift(_texto(BASE), _drift(
+        removed=[{"name": "document", "expectedType": "VARCHAR(14)"}],
+        typeChanged=[{"name": "id", "expectedType": "INTEGER", "observedType": "string"}]))
+    proposta = yaml.safe_load(texto)
+    nomes = [p["name"] for p in _cols(proposta)]
+    assert "document" not in nomes
+    id_col = _cols(proposta)[0]
+    assert id_col["logicalType"] == "string" and "physicalType" not in id_col and "INTEGER" in id_col["description"]
+    assert proposta["version"] == "2.0.0"
+    assert criar_plan(texto, _texto(BASE)).exigida == "major"
+
+
+def test_drift_usa_o_nome_na_origem():
+    base = copy.deepcopy(BASE)
+    _cols(base)[2]["physicalName"] = "NR_DOCUMENTO"
+    texto, _ = propor_do_drift(_texto(base), _drift(removed=[{"name": "nr_documento", "expectedType": "VARCHAR"}]))
+    assert "document" not in [p["name"] for p in _cols(yaml.safe_load(texto))]
+
+
+def test_drift_avisos_e_erros():
+    _, avisos = propor_do_drift(_texto(BASE), _drift(contract={"id": "outro", "version": "0.9.0"},
+                                                      removed=[{"name": "nao_existe"}]))
+    assert any("outro" in a for a in avisos) and any("0.9.0" in a for a in avisos)
+    assert any("nao_existe" in a for a in avisos)
+    with pytest.raises(ValueError, match="não tem a tabela"):
+        propor_do_drift(_texto(BASE), _drift(table="pedido"))
+    with pytest.raises(ValueError, match="sem colunas"):
+        propor_do_drift(_texto(BASE), _drift(removed=[{"name": c["name"]} for c in _cols(BASE)]))
+    with pytest.raises(ValueError, match="apiVersion"):
+        ler_drift('{"apiVersion": "outra", "table": "cliente"}')
+
+
+def test_cli_drift_grava_so_com_o(tmp_path):
+    contrato = tmp_path / "cliente.odcs.yaml"
+    contrato.write_text(_texto(BASE), encoding="utf-8")
+    original = contrato.read_text(encoding="utf-8")
+    drift = tmp_path / "cliente.drift.json"
+    drift.write_text(json.dumps(_drift(added=[{"name": "phone", "observedType": "string"}])), encoding="utf-8")
+
+    r = CliRunner().invoke(main, ["plan", str(contrato), "--drift", str(drift)])
+    assert r.exit_code == 0, r.output
+    assert "Nada foi gravado" in r.output and not list(tmp_path.glob("*proposta*"))
+
+    saida = tmp_path / "cliente.proposta.odcs.yaml"
+    r = CliRunner().invoke(main, ["plan", str(contrato), "--drift", str(drift), "-o", str(saida), "--json"])
+    assert r.exit_code == 0, r.output
+    doc = json.loads(r.output)[0]
+    assert doc["exigida"] == "minor" and doc["proposta"] == str(saida)
+    assert yaml.safe_load(saida.read_text(encoding="utf-8"))["version"] == "1.1.0"
+    assert contrato.read_text(encoding="utf-8") == original  # o contrato nunca é alterado
+
+
+@pytest.mark.parametrize("extra, mensagem", [
+    (["-o", "{contrato}"], "próprio contrato"),
+    (["--base", "{contrato}"], "não use --base"),
+])
+def test_cli_drift_recusa_combinacoes(tmp_path, extra, mensagem):
+    contrato = tmp_path / "cliente.odcs.yaml"
+    contrato.write_text(_texto(BASE), encoding="utf-8")
+    drift = tmp_path / "d.json"
+    drift.write_text(json.dumps(_drift()), encoding="utf-8")
+    args = ["plan", str(contrato), "--drift", str(drift)] + [a.format(contrato=contrato) for a in extra]
+    r = CliRunner().invoke(main, args)
+    assert r.exit_code == 2 and mensagem in r.output
+
+
+def test_cli_o_sem_drift_e_erro(tmp_path):
+    contrato = tmp_path / "cliente.odcs.yaml"
+    contrato.write_text(_texto(BASE), encoding="utf-8")
+    r = CliRunner().invoke(main, ["plan", str(contrato), "-o", str(tmp_path / "x.yaml")])
+    assert r.exit_code == 2 and "--drift" in r.output

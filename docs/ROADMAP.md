@@ -29,7 +29,7 @@ JSON no S3, staging em Delta, EMR e Glue). Quem tem outra arquitetura usa a vali
 | Validação | Parcial | Nomenclatura, tipagem e glossário estão fixos em `standards/` (`nomenclatura.py`, `tipagem.py`, `glossary.py`). Não existe um comando que só valide o contrato. |
 | Conferir o dado contra o contrato | Não existe | `pipeline.py` não compara o schema lido com o do contrato, e `catalog.py` recria a tabela quando o schema muda. |
 | Registro dos contratos e artefatos | Parcial | `publish.py` envia só o `ingestion.yml` para o S3. O contrato, a transformação e as regras de qualidade não são guardados, e não há versão. |
-| Plan e drift | Parcial | `moenda plan` compara duas versões do contrato (arquivo, pasta ou Git) e cobra a versão exigida. O orquestrador compara o schema da origem com o contrato antes de cada carga e grava o `drift.json`. Falta o plan ler o registro e transformar o `drift.json` em proposta de contrato (M3). |
+| Plan e drift | Parcial | `moenda plan` compara duas versões do contrato (arquivo, pasta ou Git) e cobra a versão exigida. O orquestrador compara o schema da origem com o contrato antes de cada carga e grava o `drift.json`, que o `moenda plan --drift` transforma em proposta de contrato. Falta o plan ler o registro e o apply aceitar só um plan aprovado (M2). |
 | Métricas de cada carga | Parcial | O orquestrador escreve o resultado no log. `TableResult` não guarda a contagem de linhas, e o resultado das regras de qualidade se perde ao fim da carga. |
 | Qualidade e SLA | Parcial | Três regras executadas (`notNull`, `unique`, `rowCount`), só antes da raw. O `slaProperties` está no contrato, mas nenhum código o lê. |
 | Publicar em monitoria, catálogo e BI | Plano | Nenhum código. |
@@ -133,7 +133,7 @@ Antes de começar: decidir se a transformação continua como código gerado ou 
 - [ ] Ampliar as regras de qualidade executadas (hoje: `notNull`, `unique`, `rowCount`): valores aceitos, faixa numérica, expressão regular.
 - [ ] Rodar as regras de qualidade na staging, que é o que o consumidor lê, e não só antes da raw.
 - [ ] Criar uma interface de envio de métricas, com a gravação em arquivo como primeira implementação.
-- [ ] Transformar o drift de schema em proposta: `moenda plan --drift drift.json` gera o contrato atualizado (colunas novas como rascunho, removidas e alteradas marcadas) e mostra o impacto na ingestão, na transformação e no catálogo. Uma pessoa revisa e aprova; nada muda sozinho.
+- [x] Transformar o drift de schema em proposta: `moenda plan --drift drift.json` gera o contrato atualizado (colunas novas como rascunho, removidas e alteradas marcadas) e mostra o impacto na ingestão, na transformação e no catálogo. Uma pessoa revisa e aprova; nada muda sozinho.
 
 Pronto quando: depois de uma carga, existe um arquivo que responde "quantas linhas, quanto tempo, quais regras passaram e se o SLA foi cumprido", e uma coluna nova na origem chega como um plan de atualização do contrato.
 

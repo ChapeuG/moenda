@@ -148,6 +148,9 @@ Só a família do tipo é comparada (inteiro, número, texto, data, booleano): o
 `VARCHAR`, então um `VARCHAR(14)` que virou `VARCHAR(20)` não é detectado. `DATE` e `TIMESTAMP` são compatíveis (o
 `DATE` do Oracle chega como timestamp), e um número sem casas decimais vale como inteiro.
 
+Para atualizar o contrato a partir do relatório, use o gerador: `moenda plan <contrato> --drift <drift.json> -o
+<proposta>` mostra o impacto e grava a proposta para revisão (veja o [manual](../../docs/MANUAL.md)).
+
 ### Regras de data
 
 | Execução | Dia lido | Partição gravada |

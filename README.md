@@ -112,7 +112,7 @@ Quem tem outra arquitetura aproveita a primeira parte e ignora a segunda.
 | M0 | Pronto para abrir: licença, exemplo que roda de ponta a ponta, nome e dependências | ✅ Feito |
 | M1 | Regras da empresa (rulebook) e `moenda validate` no CI | Em andamento: drift de schema pronto |
 | M2 | `moenda plan` (o impacto de cada mudança antes de aplicar), registro e versões | Em andamento: `moenda plan` pronto |
-| M3 | Eventos de carga, SLA e drift de schema virando proposta de contrato | Planejado |
+| M3 | Eventos de carga, SLA e drift de schema virando proposta de contrato | Em andamento: drift virando proposta pronto |
 | M4 | Página de catálogo e saúde das tabelas | Planejado |
 | M5 | Publicadores AWS (CloudWatch, Glue) | Planejado |
 | M6 | Outras ferramentas e comunidade | Planejado |

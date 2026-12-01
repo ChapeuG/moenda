@@ -15,6 +15,8 @@ Todas as mudanças que importam para quem usa a Moenda ficam aqui. O formato seg
 - Drift de schema no orquestrador: antes de cada carga, compara as colunas e os tipos da origem com o contrato.
   Coluna removida ou com tipo diferente bloqueia a tabela; coluna nova só avisa (severidades ajustáveis em
   `schemaDrift`). A diferença é gravada num `drift.json` (`--drift-dir`).
+- `moenda plan --drift`: transforma o `drift.json` numa proposta de contrato (colunas novas para revisar, removidas
+  e tipos atualizados, versão no nível exigido) e mostra o impacto. Grava a proposta só com `-o`, em outro arquivo.
 
 Próximo marco: regras da empresa (rulebook) e `moenda validate` para o CI. Veja o [roadmap](docs/ROADMAP.md).
 

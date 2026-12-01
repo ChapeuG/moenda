@@ -281,6 +281,16 @@ O comando sai com código 1 quando a versão do arquivo não sobe o que a mudan�
 use isso no CI. Sem `--base`, a versão anterior vem do Git (`HEAD`); um arquivo que não existia lá é um contrato novo.
 Cada plan tem um id (o hash das duas versões): se qualquer uma mudar, o id muda.
 
+**Quando a origem mudou** (o orquestrador gravou um `drift.json`), o plan monta a proposta de contrato a partir dele:
+```powershell
+moenda plan contracts\loja\cliente.odcs.yaml --drift s3://<raw>/_moenda/drift/loja/cliente/<data>.drift.json
+moenda plan contracts\loja\cliente.odcs.yaml --drift cliente.drift.json -o cliente.proposta.odcs.yaml
+```
+Colunas novas entram com o tipo lido na origem e uma descrição pedindo revisão; colunas removidas saem; tipos
+diferentes são atualizados; a versão sobe o que a mudança exige. Sem `-o`, nada é gravado. Com `-o`, a proposta vai
+para outro arquivo (nunca para o próprio contrato): revise tipo, descrição e classificação das colunas novas,
+substitua o contrato e gere de novo.
+
 ---
 
 ## 5. Nomes das colunas com LLM (opcional)

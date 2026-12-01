@@ -328,3 +328,109 @@ def _proxima(versao: str, nivel: str) -> str:
     if nivel == "minor":
         return f"{major}.{minor + 1}.0"
     return f"{major}.{minor}.{patch + 1}"
+
+
+# ---------------------------------------------------------------- drift → proposta de contrato
+
+DRIFT_API_VERSION = "moenda/drift/v1"
+
+# Tipo do Spark lido na origem (simpleString) → logicalType do ODCS
+def _logical_do_spark(tipo: str) -> str:
+    t = tipo.strip().lower()
+    if t in {"tinyint", "smallint", "int", "integer", "bigint", "byte", "short", "long"}:
+        return "integer"
+    m = re.fullmatch(r"decimal\((\d+),\s*(\d+)\)", t)
+    if m:
+        return "integer" if int(m.group(2)) == 0 else "number"
+    if t in ("float", "double", "real", "decimal"):
+        return "number"
+    if t == "boolean":
+        return "boolean"
+    if t == "date":
+        return "date"
+    if t.startswith("timestamp"):
+        return "timestamp"
+    return "string"
+
+
+def ler_drift(texto: str) -> dict:
+    """Valida o drift.json gravado pelo orquestrador."""
+    try:
+        doc = json.loads(texto)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"drift.json inválido: {e}") from None
+    if not isinstance(doc, dict) or doc.get("apiVersion") != DRIFT_API_VERSION:
+        raise ValueError(f"drift.json precisa ter apiVersion {DRIFT_API_VERSION}")
+    if not doc.get("table"):
+        raise ValueError("drift.json sem 'table'")
+    return doc
+
+
+def propor_do_drift(texto_contrato: str, drift: dict) -> tuple[str, list[str]]:
+    """Contrato atualizado para bater com a origem observada → (YAML da proposta, avisos).
+
+    Colunas novas entram com o tipo observado e uma descrição pedindo revisão; colunas removidas saem; tipos
+    diferentes são atualizados. A versão sobe o que a mudança exige. Nada é gravado aqui.
+    """
+    import copy
+
+    import yaml
+
+    original = load_contract(texto_contrato)
+    proposta = copy.deepcopy(original)
+    avisos: list[str] = []
+
+    contrato_drift = (drift.get("contract") or {}).get("id")
+    if contrato_drift and original.get("id") and contrato_drift != original["id"]:
+        avisos.append(f"o drift.json é do contrato {contrato_drift}, e este é {original['id']}: confira o arquivo")
+    if (drift.get("contract") or {}).get("version") not in (None, "", original.get("version")):
+        avisos.append(f"o drift foi detectado na versão {drift['contract']['version']}; "
+                      f"este contrato está na {original.get('version')}")
+
+    tabela = next((t for t in proposta["schema"] if t["name"].lower() == str(drift["table"]).lower()), None)
+    if tabela is None:
+        raise ValueError(f"o contrato não tem a tabela '{drift['table']}' do drift.json")
+
+    def na_origem(prop: dict) -> str:
+        return str(prop.get("physicalName") or prop["name"]).lower()
+
+    quando = drift.get("detectedAt") or "?"
+    removidas = {str(c["name"]).lower() for c in drift.get("removed") or []}
+    if removidas:
+        no_contrato = {na_origem(p) for p in tabela["properties"]}
+        avisos += [f"a coluna removida {c} já não está no contrato" for c in sorted(removidas - no_contrato)]
+        tabela["properties"] = [p for p in tabela["properties"] if na_origem(p) not in removidas]
+
+    alteradas = {str(c["name"]).lower(): c for c in drift.get("typeChanged") or []}
+    for prop in tabela["properties"]:
+        mudanca = alteradas.get(na_origem(prop))
+        if mudanca:
+            prop.pop("physicalType", None)
+            prop["logicalType"] = _logical_do_spark(str(mudanca["observedType"]))
+            nota = (f"Tipo na origem mudou de {mudanca.get('expectedType')} para {mudanca['observedType']} "
+                    f"(detectado em {quando}). Revise o tipo.")
+            prop["description"] = f"{prop['description']} {nota}" if prop.get("description") else nota
+
+    existentes = {na_origem(p) for p in tabela["properties"]} | {p["name"].lower() for p in tabela["properties"]}
+    for col in drift.get("added") or []:
+        nome = str(col["name"]).lower()
+        if nome in existentes:
+            continue
+        tabela["properties"].append({
+            "name": nome,
+            "logicalType": _logical_do_spark(str(col.get("observedType", "string"))),
+            "description": (f"Coluna nova na origem (tipo {col.get('observedType')}, detectada em {quando}). "
+                            f"Revise o tipo, a descrição e a classificação."),
+        })
+
+    def dump(c: dict) -> str:
+        return yaml.safe_dump(c, sort_keys=False, allow_unicode=True, width=120)
+
+    if not tabela["properties"]:
+        raise ValueError(f"a tabela {tabela['name']} ficaria sem colunas: a origem mudou demais para propor")
+
+    # A versão sobe o que a mudança exige
+    previa = criar_plan(dump(proposta), texto_contrato)
+    if previa.exigida != "nenhuma":
+        proposta["version"] = _proxima(str(original.get("version") or "0.0.0"), previa.exigida)
+    return dump(proposta), avisos
