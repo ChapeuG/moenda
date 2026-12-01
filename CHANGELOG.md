@@ -15,6 +15,10 @@ Todas as mudanças que importam para quem usa a Moenda ficam aqui. O formato seg
 - Drift de schema no orquestrador: antes de cada carga, compara as colunas e os tipos da origem com o contrato.
   Coluna removida ou com tipo diferente bloqueia a tabela; coluna nova só avisa (severidades ajustáveis em
   `schemaDrift`). A diferença é gravada num `drift.json` (`--drift-dir`).
+- Registro de contratos: `moenda publish` grava cada versão com os artefatos gerados (contrato, `ingestion.yml`,
+  transformação, `quality.yml`, `sla.yml`, `manifest.json`), numa pasta ou no S3, só com plan aprovado (`--plan-id`
+  ou `--auto-approve`). Versões publicadas são imutáveis; o yml da versão ativa fica em `ingestion-config/`, para o
+  orquestrador. `moenda plan --registry` compara com a versão ativa.
 - `moenda plan --drift`: transforma o `drift.json` numa proposta de contrato (colunas novas para revisar, removidas
   e tipos atualizados, versão no nível exigido) e mostra o impacto. Grava a proposta só com `-o`, em outro arquivo.
 

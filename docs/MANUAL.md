@@ -281,6 +281,25 @@ O comando sai com código 1 quando a versão do arquivo não sobe o que a mudan�
 use isso no CI. Sem `--base`, a versão anterior vem do Git (`HEAD`); um arquivo que não existia lá é um contrato novo.
 Cada plan tem um id (o hash das duas versões): se qualquer uma mudar, o id muda.
 
+**Publicar no registro** (`moenda publish`). O registro guarda cada versão publicada do contrato com os artefatos
+gerados, numa pasta ou num prefixo S3 (um registro por ambiente). O `publish` mostra o plan contra a versão ativa no
+registro e só grava com aprovação:
+```powershell
+moenda plan contracts\loja --registry s3://<bucket-registro>                         # o que vai mudar
+moenda publish contracts\loja\cliente.odcs.yaml --registry s3://<bucket-registro> --plan-id <id do plan>
+moenda publish contracts\loja --registry s3://<bucket-registro> --auto-approve       # CI, depois do PR aprovado
+```
+Sem `--plan-id` nem `--auto-approve`, o comando pergunta no terminal. O `--plan-id` só vale se o contrato e a versão
+ativa não mudaram desde o plan; se algum plan estiver bloqueado, nada é gravado. Uma versão publicada não muda:
+publicar de novo a mesma versão com outro conteúdo é recusado (suba a versão). O que fica no registro:
+
+```
+<registro>/loja/cliente/index.json              versões publicadas e a ativa
+<registro>/loja/cliente/1.1.0/                  contrato, ingestion.yml, quality.yml, sla.yml, transformation/, manifest.json
+<registro>/ingestion-config/loja/cliente.ingestion.yml   yml da versão ativa: é o --config do orquestrador
+```
+A variável `MOENDA_REGISTRY` dispensa o `--registry`; definida, o `moenda plan` também passa a comparar com o registro.
+
 **Quando a origem mudou** (o orquestrador gravou um `drift.json`), o plan monta a proposta de contrato a partir dele:
 ```powershell
 moenda plan contracts\loja\cliente.odcs.yaml --drift s3://<raw>/_moenda/drift/loja/cliente/<data>.drift.json

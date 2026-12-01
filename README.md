@@ -81,6 +81,7 @@ pip install -e "packages/generator[ui]"
 moenda ui                                                     # contrato → campos → validação → geração
 moenda generate --contract contracts/<dataset>/<tabela>.odcs.yaml
 moenda plan contracts/<dataset>                               # o que mudou desde o último commit
+moenda publish contracts/<dataset> --registry <pasta ou s3://>  # grava a versão aprovada no registro
 ```
 
 ### Extras da instalação
@@ -111,7 +112,7 @@ Quem tem outra arquitetura aproveita a primeira parte e ignora a segunda.
 |---|---|---|
 | M0 | Pronto para abrir: licença, exemplo que roda de ponta a ponta, nome e dependências | ✅ Feito |
 | M1 | Regras da empresa (rulebook) e `moenda validate` no CI | Em andamento: drift de schema pronto |
-| M2 | `moenda plan` (o impacto de cada mudança antes de aplicar), registro e versões | Em andamento: `moenda plan` pronto |
+| M2 | `moenda plan` (o impacto de cada mudança antes de aplicar), registro e versões | Em andamento: plan e registro prontos; falta a promoção entre ambientes |
 | M3 | Eventos de carga, SLA e drift de schema virando proposta de contrato | Em andamento: drift virando proposta pronto |
 | M4 | Página de catálogo e saúde das tabelas | Planejado |
 | M5 | Publicadores AWS (CloudWatch, Glue) | Planejado |

@@ -28,8 +28,8 @@ JSON no S3, staging em Delta, EMR e Glue). Quem tem outra arquitetura usa a vali
 | Rodar a ingestão (orquestrador) | Existe | Só origem JDBC. Uma entrada por arquivo (CSV, Parquet, Avro) gera contrato, mas não pipeline. |
 | Validação | Parcial | Nomenclatura, tipagem e glossário estão fixos em `standards/` (`nomenclatura.py`, `tipagem.py`, `glossary.py`). Não existe um comando que só valide o contrato. |
 | Conferir o dado contra o contrato | Não existe | `pipeline.py` não compara o schema lido com o do contrato, e `catalog.py` recria a tabela quando o schema muda. |
-| Registro dos contratos e artefatos | Parcial | `publish.py` envia só o `ingestion.yml` para o S3. O contrato, a transformação e as regras de qualidade não são guardados, e não há versão. |
-| Plan e drift | Parcial | `moenda plan` compara duas versões do contrato (arquivo, pasta ou Git) e cobra a versão exigida. O orquestrador compara o schema da origem com o contrato antes de cada carga e grava o `drift.json`, que o `moenda plan --drift` transforma em proposta de contrato. Falta o plan ler o registro e o apply aceitar só um plan aprovado (M2). |
+| Registro dos contratos e artefatos | Parcial | `moenda publish` grava cada versão com os artefatos, o índice e o yml ativo (pasta ou S3), só com plan aprovado. Faltam a promoção entre ambientes, os consumidores de cada contrato e o `validation.json`. |
+| Plan e drift | Existe | `moenda plan` compara com o Git, um arquivo ou a versão ativa do registro e cobra a versão exigida; o `publish` só aplica o plan aprovado. O orquestrador grava o `drift.json`, que o `moenda plan --drift` transforma em proposta de contrato. |
 | Métricas de cada carga | Parcial | O orquestrador escreve o resultado no log. `TableResult` não guarda a contagem de linhas, e o resultado das regras de qualidade se perde ao fim da carga. |
 | Qualidade e SLA | Parcial | Três regras executadas (`notNull`, `unique`, `rowCount`), só antes da raw. O `slaProperties` está no contrato, mas nenhum código o lê. |
 | Publicar em monitoria, catálogo e BI | Plano | Nenhum código. |
@@ -105,16 +105,16 @@ Objetivo: um lugar só com tudo de cada contrato, por versão. Fecha a camada **
 de qualidade e os SLAs" da ideia.
 
 - [x] Criar o `moenda plan` comparando dois arquivos de contrato (o novo e o anterior, de uma pasta ou do Git): diferenças de schema, qualidade e segurança, artefatos afetados, compatibilidade e versão exigida; saída legível e em JSON, código de saída para o CI (seção 12 da visão). Não depende do registro, então pode sair antes do resto do marco.
-- [ ] Decidir onde fica o registro (decisão em aberto 3 da visão). Recomendação: Git para escrever e revisar, S3 para o orquestrador ler.
+- [x] Decidir onde fica o registro (decisão em aberto 3 da visão): o contrato é escrito e revisado no Git; o registro é uma pasta ou um prefixo S3, um por ambiente, e é o que o orquestrador lê.
 - [ ] Criar o pacote `core/` com o modelo do contrato e do bundle, usado pelo gerador e pelo orquestrador.
-- [ ] Gerar o bundle completo: `contract.odcs.yaml`, `validation.json`, `ingestion.yml`, `transformation/`, `quality.yml` e `sla.yml`.
-- [ ] Normalizar em `quality.yml` todas as regras do contrato, inclusive as que o orquestrador ainda não executa.
-- [ ] Trocar o `--publish-s3` por `moenda publish`, que grava o bundle inteiro em `<dataset>/<tabela>/<versão>/`. Aceitar pasta local como destino, para testar sem AWS.
-- [ ] Separar o registro por ambiente e definir como um contrato é promovido de dev para produção.
-- [ ] Fazer o `moenda plan` comparar com a versão ativa do registro e bloquear quando a mudança quebra compatibilidade (coluna removida, tipo alterado, chave alterada) e a versão MAJOR não sobe.
-- [ ] Fazer o `moenda publish` aceitar só um plan aprovado: o plan tem identificação (hash do contrato e da versão anterior), e um contrato alterado depois da aprovação invalida o plan.
+- [x] Gerar o bundle: `contract.odcs.yaml`, `<tabela>.ingestion.yml`, `transformation/`, `quality.yml`, `sla.yml` e `manifest.json` (hash de cada arquivo e o plan aplicado). Falta o `validation.json`, que depende do `moenda validate` (M1).
+- [x] Normalizar em `quality.yml` todas as regras do contrato, inclusive as que o orquestrador ainda não executa (`executedBy`).
+- [x] Criar o `moenda publish`, que grava o bundle inteiro em `<dataset>/<tabela>/<versão>/`, numa pasta local ou no S3. O `--publish-s3` do `generate` continua, mas o caminho recomendado é o registro.
+- [ ] Separar o registro por ambiente e definir como um contrato é promovido de dev para produção. Hoje cada ambiente usa o seu `--registry`; falta o `moenda promote`, que copia uma versão publicada de um registro para outro.
+- [x] Fazer o `moenda plan` comparar com a versão ativa do registro e bloquear quando a mudança quebra compatibilidade (coluna removida, tipo alterado, chave alterada) e a versão MAJOR não sobe.
+- [x] Fazer o `moenda publish` aceitar só um plan aprovado: o plan tem identificação (hash do contrato e da versão anterior), e um contrato alterado depois da aprovação invalida o plan.
 - [ ] Registrar os consumidores de cada contrato (quem usa e como avisar), para a quebra de compatibilidade ter destinatário.
-- [ ] Fazer o orquestrador ler o `ingestion.yml` a partir do registro.
+- [x] Fazer o orquestrador ler o `ingestion.yml` a partir do registro: a versão ativa fica em `<registro>/ingestion-config/`, que é o `--config` do orquestrador.
 
 Pronto quando: o `moenda plan` mostra o impacto de uma mudança antes de gravar qualquer coisa, publicar duas versões de um contrato deixa as duas no registro, e remover uma coluna sem subir a MAJOR é recusado.
 

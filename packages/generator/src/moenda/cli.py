@@ -407,7 +407,8 @@ def _anterior_do_git(arquivo: Path, ref: str, explicito: bool) -> tuple[str | No
     return r.stdout, f"git {ref}"
 
 
-def _pares_do_plan(contrato: Path, base: str | None, git_ref: str | None) -> list[tuple[Path, str | None, str]]:
+def _pares_do_plan(contrato: Path, base: str | None, git_ref: str | None,
+                   registro: str | None = None) -> list[tuple[Path, str | None, str]]:
     """[(arquivo novo, texto anterior ou None, de onde veio o anterior)] para um arquivo ou uma pasta."""
     if contrato.is_dir():
         arquivos = sorted(contrato.rglob("*.odcs.yaml"))
@@ -418,7 +419,17 @@ def _pares_do_plan(contrato: Path, base: str | None, git_ref: str | None) -> lis
 
     pares = []
     for arquivo in arquivos:
-        if base:
+        if registro:
+            from moenda.parsers.contract_parser import load_contract
+            from moenda.registry import RegistryError, Storage, active_contract
+
+            try:
+                texto, index = active_contract(Storage(registro), load_contract(arquivo.read_text(encoding="utf-8")))
+            except (ValueError, RegistryError) as e:
+                raise click.ClickException(f"{arquivo}: {e}") from None
+            origem = f"registro, versão ativa {index.active}" if texto else "não está no registro: contrato novo"
+            pares.append((arquivo, texto, origem))
+        elif base:
             b = Path(base)
             if contrato.is_dir():
                 if not b.is_dir():
@@ -521,12 +532,14 @@ def _plan_do_drift(contrato: Path, drift_uri: str, saida: Path | None, como_json
 @click.option("--git-ref", default=None,
               help="Versão anterior no Git (ex: main, HEAD~1, v1.2.0). Default sem --base: HEAD")
 @click.option("--json", "como_json", is_flag=True, help="Saída em JSON, para o CI")
+@click.option("--registry", "registro", default=None, envvar="MOENDA_REGISTRY",
+              help="Compara com a versão ativa no registro (pasta ou s3://). Default: $MOENDA_REGISTRY, se definido")
 @click.option("--drift", "drift_uri", default=None,
               help="drift.json do orquestrador (arquivo ou s3://): propõe o contrato atualizado para bater com a origem")
 @click.option("--output", "-o", "saida", default=None, type=click.Path(dir_okay=False, path_type=Path),
               help="Com --drift: grava a proposta neste arquivo (o contrato original nunca é alterado)")
-def plan(contrato: Path, base: str | None, git_ref: str | None, como_json: bool, drift_uri: str | None,
-         saida: Path | None):
+def plan(contrato: Path, base: str | None, git_ref: str | None, como_json: bool, registro: str | None,
+         drift_uri: str | None, saida: Path | None):
     """Mostra o que uma mudança no contrato faria, sem gravar nada.
 
     Compara CONTRATO (arquivo ou pasta de *.odcs.yaml) com a versão anterior e mostra o que mudou, os artefatos
@@ -541,6 +554,8 @@ def plan(contrato: Path, base: str | None, git_ref: str | None, como_json: bool,
 
     if base and git_ref:
         raise click.UsageError("Use --base ou --git-ref, não os dois")
+    if base or git_ref:
+        registro = None  # --base e --git-ref escolhem a versão anterior; o registro do ambiente fica de lado
     if saida and not drift_uri:
         raise click.UsageError("-o só vale com --drift")
     if drift_uri:
@@ -549,7 +564,7 @@ def plan(contrato: Path, base: str | None, git_ref: str | None, como_json: bool,
         _plan_do_drift(contrato, drift_uri, saida, como_json)
         return
     resultados = []
-    for arquivo, anterior, origem in _pares_do_plan(contrato, base, git_ref):
+    for arquivo, anterior, origem in _pares_do_plan(contrato, base, git_ref, registro):
         try:
             p = criar_plan(arquivo.read_text(encoding="utf-8"), anterior)
         except ValueError as e:
@@ -566,6 +581,86 @@ def plan(contrato: Path, base: str | None, git_ref: str | None, como_json: bool,
         console.print(f"\n{len(resultados)} contrato(s), {bloqueados} bloqueado(s). O plan não alterou nada.")
     if any(p.bloqueado for _, p, _ in resultados):
         sys.exit(1)
+
+
+def _autor() -> str:
+    import os
+    import subprocess
+
+    if os.environ.get("MOENDA_PUBLISHED_BY"):
+        return os.environ["MOENDA_PUBLISHED_BY"]
+    try:
+        r = subprocess.run(["git", "config", "user.name"], capture_output=True, text=True, encoding="utf-8")
+        return r.stdout.strip()
+    except FileNotFoundError:
+        return ""
+
+
+@main.command()
+@click.argument("contrato", type=click.Path(exists=True, path_type=Path))
+@click.option("--registry", "registro", required=True, envvar="MOENDA_REGISTRY",
+              help="Registro: pasta ou s3://bucket/prefixo (um por ambiente). Default: $MOENDA_REGISTRY")
+@click.option("--plan-id", default=None, help="Aprova este plan (saída do moenda plan --registry)")
+@click.option("--auto-approve", is_flag=True, help="Aprova sem perguntar (CI, depois da revisão do PR)")
+@click.option("--naming-dir", default="naming", show_default=True, help="Pasta da nomenclatura revisada")
+@click.option("--llm-model", default="", help="Modelo para nomes ainda não revisados. Vazio = heurística")
+def publish(contrato: Path, registro: str, plan_id: str | None, auto_approve: bool, naming_dir: str,
+            llm_model: str):
+    """Publica o contrato no registro, com os artefatos gerados, depois de mostrar e aprovar o plan.
+
+    O plan compara CONTRATO (arquivo ou pasta) com a versão ativa no registro. Nada é gravado se algum plan estiver
+    bloqueado, se o --plan-id não bater com o plan atual ou sem aprovação. Uma versão publicada não muda: publicar
+    de novo a mesma versão com outro conteúdo é recusado.
+    """
+    from moenda.plan import criar_plan
+    from moenda.registry import RegistryError, Storage, build_artifacts
+    from moenda.registry import publish as publicar
+
+    if plan_id and contrato.is_dir():
+        raise click.UsageError("--plan-id aprova um contrato só; para uma pasta, use --auto-approve")
+    planos = []
+    for arquivo, anterior, origem in _pares_do_plan(contrato, None, None, registro):
+        texto = arquivo.read_text(encoding="utf-8")
+        try:
+            planos.append((arquivo, texto, criar_plan(texto, anterior), origem))
+        except ValueError as e:
+            raise click.ClickException(f"{arquivo}: {e}") from None
+
+    pendentes = [(a, t, p, o) for a, t, p, o in planos
+                 if p.mudancas or p.versao_anterior is None or p.versao_nova != p.versao_anterior]
+    for arquivo, _, p, origem in planos:
+        _mostrar_plan(arquivo, p, origem)
+    if any(p.bloqueado for _, _, p, _ in planos):
+        console.print("\n[bold red]Nada publicado:[/bold red] há plan bloqueado.")
+        sys.exit(1)
+    if not pendentes:
+        console.print("\nNada a publicar: o registro já tem estas versões.")
+        return
+
+    if plan_id:
+        if plan_id != pendentes[0][2].id:
+            raise click.ClickException(f"o plan {plan_id} não é o atual ({pendentes[0][2].id}): o contrato ou a versão "
+                                       "ativa mudou depois da aprovação. Rode o plan de novo e revise.")
+    elif not auto_approve:
+        if not sys.stdin.isatty():
+            raise click.UsageError("Sem terminal para confirmar: aprove com --plan-id <id> ou --auto-approve")
+        if not click.confirm(f"\nPublicar {len(pendentes)} contrato(s) em {registro}?", default=False):
+            console.print("Nada publicado.")
+            return
+
+    storage = Storage(registro)
+    autor = _autor()
+    for arquivo, texto, p, _ in pendentes:
+        try:
+            artefatos = build_artifacts(texto, naming_dir=naming_dir, llm_model=llm_model)
+            r = publicar(storage, texto, p, artefatos, published_by=autor)
+        except (ValueError, RegistryError) as e:
+            raise click.ClickException(f"{arquivo}: {e}") from None
+        if r.already:
+            console.print(f"[dim]{r.dataset}/{r.key} {r.version} já estava publicada com o mesmo conteúdo[/dim]")
+        else:
+            console.print(f"[green]Publicado[/green] {r.dataset}/{r.key} {r.version}: {r.location} "
+                          f"({len(r.files)} arquivos)")
 
 
 @main.command()

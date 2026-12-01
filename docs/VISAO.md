@@ -428,7 +428,8 @@ Resumo dos marcos. A lista de tarefas de cada um, na ordem de execução, está 
    recebe a cana bruta e entrega o caldo: o contrato entra, o dado pronto sai. Pacote, CLI e import usam `moenda`;
    os comandos antigos (`datapacto`, `datapacto-ingest`, `dl-gen`, `dl-ingestion`) continuam como apelidos.
 2. ~~Monorepo ou dois repositórios?~~ **Decidido: monorepo** (seção 14).
-3. **Registro**: S3, Git ou os dois? (recomendação: Git para autoria e revisão; S3 para o runtime ler).
+3. ~~Registro: S3, Git ou os dois?~~ **Decidido: os dois.** O contrato é escrito e revisado no Git; o `moenda publish`
+   grava a versão aprovada no registro (pasta ou S3, um por ambiente), que é o que o orquestrador lê.
 4. **Entrega dos publicadores**: API direta, Terraform ou os dois? (recomendação: API no M5, Terraform no M6).
 5. ~~Primeiro destino de monitoria~~ **Decidido: visão própria no Studio, depois CloudWatch** (seção 9).
 6. ~~Primeiro destino de governança~~ **Decidido: catálogo próprio no Studio, depois Glue Data Catalog** (seção 9).
